@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { clearSeriesDraft, loadSeriesDraft, saveSeriesDraft } from '@/library/seriesDraft'
 import { seriesNames } from '@/library/series'
 import { useLibraryStore } from '@/stores/library'
+import BrandMark from '@/components/BrandMark.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 
 const store = useIngestStore()
@@ -266,7 +267,7 @@ function relTime(iso: string): string {
     <!-- Top bar -->
     <header class="ing__bar">
       <RouterLink to="/" class="ing__brand" title="Back to library">
-        <span class="ing__mark" aria-hidden="true" />
+        <BrandMark />
         <span class="ing__name">LYCEUM</span>
       </RouterLink>
       <span class="ing__crumb-sep">/</span>
@@ -704,13 +705,6 @@ function relTime(iso: string): string {
   gap: 10px;
   text-decoration: none;
   color: var(--text);
-}
-.ing__mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  border: 2px solid var(--brass);
-  transform: rotate(45deg);
 }
 .ing__name {
   font: 800 15px var(--font-display);

@@ -1,14 +1,20 @@
 # Lyceum brand assets
 
-The Lyceum mark: a brass rounded-square rotated 45° into a diamond, on a dark
-plate. The same mark the Android app (`mobile/lyceum/assets/brand/app_icon.png`),
-the Wails desktop shell, and the web favicon (`web/public/favicon.svg`) all use —
-kept here as the canonical, reusable copies.
+The Lyceum mark: a brass bookshelf — four upright books on a shelf — on a dark
+tile (`#1b1a18`, brass `#e6c07a` → `#b0803a`). The third book carries a small
+diamond cutout, a nod to the original logo. It is meant to stay subtle: it is
+faint at launcher size and disappears at favicon sizes.
 
 | File | What it is | Use for |
 |------|-----------|---------|
-| `lyceum-logo.png` | 1024×1024 plate icon (brass diamond on the app's dark plate) | App-launcher tiles, store listings, anywhere a square raster logo is wanted. Mirrors the Android launcher icon. |
-| `lyceum-mark.svg` | The bare diamond mark, stroke-only, theme-aware | Vector use — inline in a page, scaled small, or recoloured. |
+| `lyceum-logo.svg` | The master: glyph on its rounded tile | Source of every raster icon. |
+| `lyceum-logo.png` | 1024×1024 render of the master | App-launcher tiles, store listings, anywhere a square raster logo is wanted. |
+| `lyceum-mark.svg` | The glyph alone, transparent, cutouts masked | Vector use inline in a page or lockup. |
+
+After editing the master, run `bun run icons` in `web/`, then
+`dart run flutter_launcher_icons` in `mobile/lyceum/`. The glyph is also drawn by
+hand in `lyceum-mark.svg`, `web/src/components/BrandMark.vue` and
+`mobile/lyceum/lib/widgets/brand_mark.dart`; change those with it.
 
 ## Cloudflare Access App Launcher (LYCM-803)
 
