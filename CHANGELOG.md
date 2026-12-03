@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/Einlanzerous/lyceum/compare/v1.14.1...v1.15.0) (2026-12-03)
+
+
+### Features
+
+* **brand:** replace the diamond icon with the bookshelf mark (LYCM-143) ([#110](https://github.com/Einlanzerous/lyceum/issues/110)) ([bf4abda](https://github.com/Einlanzerous/lyceum/commit/bf4abda072d30f93e65ad7e379afd9b58433dfdb))
+
 ## [1.14.1](https://github.com/Einlanzerous/lyceum/compare/v1.14.0...v1.14.1) (2026-11-23)
 
 
