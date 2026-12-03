@@ -63,15 +63,16 @@ dev_dependencies:
   #   dart run flutter_launcher_icons
   flutter_launcher_icons: ^0.14.4
 
-# Launcher icon: the gold rounded-diamond mark on the dark brand plate (same
-# mark as the Wails desktop appicon). adaptive_icon_background matches the plate
-# fill so the scaled foreground blends into a seamless dark tile on Android 8+.
+# Launcher icon: the bookshelf mark on the dark brand tile (LYCM-143). Both
+# source PNGs are generated from brand/lyceum-logo.svg by `bun run icons` in web/.
+# adaptive_icon_background matches the tile fill so the foreground blends into a
+# seamless dark tile on Android 8+.
 flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/brand/app_icon.png"
   min_sdk_android: 21
-  adaptive_icon_background: "#1c1b1a"
+  adaptive_icon_background: "#1b1a18"
   adaptive_icon_foreground: "assets/brand/app_icon_foreground.png"
 
 # For information on the generic Dart part of this file, see the

@@ -14,6 +14,7 @@ package web
 import (
 	"embed"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -21,6 +22,14 @@ import (
 
 //go:embed all:dist
 var distFS embed.FS
+
+// Go's built-in MIME table lacks the PWA manifest, and the runtime image cannot be
+// relied on to supply one.
+func init() {
+	if err := mime.AddExtensionType(".webmanifest", "application/manifest+json"); err != nil {
+		panic("web: register webmanifest type: " + err.Error())
+	}
+}
 
 // dist returns the embedded bundle rooted at dist/.
 func dist() fs.FS {

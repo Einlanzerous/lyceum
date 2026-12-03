@@ -26,6 +26,7 @@ import { peekLegacyProfileName } from '@/profile'
 import { isPlainEnter } from '@/library/keys'
 import { useAuthStore } from '@/stores/auth'
 import ServerSettings from '@/components/ServerSettings.vue'
+import BrandMark from '@/components/BrandMark.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -106,7 +107,7 @@ async function submit(): Promise<void> {
   <section class="door">
     <div class="door__card" :class="{ 'is-bad': failure?.kind === 'rejected' }">
       <div class="brand">
-        <span class="brand__mark" aria-hidden="true"></span>
+        <BrandMark />
         <span class="brand__word">LYCEUM</span>
       </div>
 
@@ -315,13 +316,6 @@ async function submit(): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: 9px;
-}
-.brand__mark {
-  width: 15px;
-  height: 15px;
-  border-radius: 3px;
-  border: 2px solid var(--brass);
-  transform: rotate(45deg);
 }
 .brand__word {
   font: 800 15px var(--font-display);
