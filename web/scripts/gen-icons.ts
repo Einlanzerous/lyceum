@@ -14,18 +14,17 @@ const TILE_RECT = '<rect width="100" height="100" rx="15" fill="#1b1a18"/>'
 const SQUARE_RECT = '<rect width="100" height="100" fill="#1b1a18"/>'
 if (!tile.includes(TILE_RECT)) throw new Error('brand/lyceum-logo.svg: tile rect not found')
 
-/** Full-bleed square, for platforms that apply their own corner mask. */
+/** Full-bleed square, the base of the maskable icon. */
 const square = tile.replace(TILE_RECT, SQUARE_RECT)
 
 /** Wraps everything after the tile rect so the glyph scales about the centre. */
-function scaled(svg: string, rect: string, scale: number, dy: number): string {
-  const move = `translate(50 ${50 + dy}) scale(${scale}) translate(-50 -50)`
+function scaled(svg: string, rect: string, scale: number): string {
+  const move = `translate(50 50) scale(${scale}) translate(-50 -50)`
   return svg.replace(rect, `${rect}<g transform="${move}">`).replace('</svg>', '</g></svg>')
 }
 
 // PWA maskable: the glyph must sit inside the central circle of radius 40%.
-// The glyph's bounding box is centred 2.5 units low, hence the lift.
-const maskable = scaled(square, SQUARE_RECT, 0.78, -1.95)
+const maskable = scaled(square, SQUARE_RECT, 0.78)
 
 // Android adaptive foreground: transparent, cutouts in the tile colour (which is
 // also the adaptive background). mipmap-anydpi-v26 insets this image by 16%, so
@@ -35,7 +34,6 @@ const foreground = scaled(
   tile.replace(TILE_RECT, '<rect id="tile" width="0" height="0"/>'),
   '<rect id="tile" width="0" height="0"/>',
   0.899,
-  0,
 )
 
 function png(svg: string, size: number): Buffer {
@@ -67,7 +65,6 @@ const outputs: Record<string, string | Buffer> = {
   'web/public/favicon.svg': tile,
   'web/public/favicon.ico': ico(tile, [16, 32, 48]),
   'web/public/favicon-32.png': png(tile, 32),
-  'web/public/apple-touch-icon.png': png(square, 180),
   'web/public/icons/icon-192.png': png(tile, 192),
   'web/public/icons/icon-512.png': png(tile, 512),
   'web/public/icons/icon-maskable-192.png': png(maskable, 192),
