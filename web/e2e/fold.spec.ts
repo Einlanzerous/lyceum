@@ -217,7 +217,7 @@ test.describe('two-page spread', () => {
     test(`${width}px: chrome clears the text, and toggling it does not move the page`, async ({
       browser,
     }) => {
-      const page = await open(browser, { ua: WEBVIEW_UA, width, height, query: '?layout=spread' })
+      const page = await open(browser, { ua: WEBVIEW_UA, width, height, layout: 'spread' })
       await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
       const firstLine = () =>
         page
