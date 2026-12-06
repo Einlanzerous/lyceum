@@ -55,6 +55,8 @@ export interface ReaderControls {
   atStart: Ref<boolean>
   atEnd: Ref<boolean>
   fontSize: Ref<number>
+  /** True while a layout change is being re-laid out (the view is hidden). */
+  settling: Ref<boolean>
   title: Ref<string>
   author: Ref<string>
   chapter: Ref<string>
@@ -94,6 +96,13 @@ export function useReader(
   const { lineSpacing } = useLineSpacing()
 
   const loading = ref(true)
+  /**
+   * True from the moment the layout changes until the anchor is back on screen.
+   * While epub.js re-lays the section out, the old columns sit in the new,
+   * wider container (a full page in the middle, half pages at each edge), so the
+   * view hides itself until the new layout has settled.
+   */
+  const settling = ref(false)
   const error = ref<string | null>(null)
   const progress = ref(0)
   const cfi = ref('')
@@ -327,6 +336,7 @@ export function useReader(
   function applyLayout(): void {
     const r = rendition.value
     if (!r) return
+    settling.value = true
     const wantSpread = !!options.spread?.value
     const gap = wantSpread ? options.spreadGap?.value : undefined
     // The manager reads its own copy of the settings object; set both.
@@ -376,7 +386,13 @@ export function useReader(
       await r.display(at)
       if (token === settleToken && n < 6 && !anchorOnScreen(at)) await attempt(n + 1)
     }
+    // Whatever happens, the latest request ends the settling state; a request
+    // that was superseded leaves it to the one that replaced it.
     void attempt(0)
+      .catch(() => {})
+      .finally(() => {
+        if (token === settleToken) settling.value = false
+      })
   }
 
   function next(): void {
@@ -435,6 +451,7 @@ export function useReader(
     atStart,
     atEnd,
     fontSize,
+    settling,
     title,
     author,
     chapter,

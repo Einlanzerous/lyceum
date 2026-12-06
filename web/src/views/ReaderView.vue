@@ -220,6 +220,7 @@ onBeforeUnmount(() => {
       'reader--chromeless': chromeHidden,
       'reader--wide': wide,
       'reader--spread': spread,
+      'reader--relayout': reader.settling.value,
     }"
     :style="
       wide
@@ -803,6 +804,15 @@ onBeforeUnmount(() => {
    so no control ever sits on a line of text and toggling the chrome never
    reflows the page. The band is the bar's padding plus its tallest control
    (the 38px Aa/menu circles), so the Android status-bar inset moves it. */
+.reader__surface {
+  transition: opacity 0.12s ease;
+}
+/* A layout switch hides the page until the new layout has settled, so a stale
+   single-column view never shows next to the new spread. */
+.reader--relayout .reader__surface {
+  opacity: 0;
+  transition: none;
+}
 .reader--wide {
   --rbar-h: calc(max(18px, env(safe-area-inset-top)) + 56px);
 }

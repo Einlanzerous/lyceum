@@ -216,7 +216,7 @@ test.describe('two-page spread', () => {
   ] as const) {
     test(`${width}px: chrome clears the text, and toggling it does not move the page`, async ({
       browser,
-    }) => {
+    }, info) => {
       const page = await open(browser, { ua: WEBVIEW_UA, width, height, layout: 'spread' })
       await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
       const firstLine = () =>
@@ -237,6 +237,7 @@ test.describe('two-page spread', () => {
       await page.touchscreen.tap(width / 2, 20)
       await expect(page.locator('.reader')).not.toHaveClass(/reader--chromeless/)
       await page.waitForTimeout(500)
+      await page.screenshot({ path: info.outputPath(`spread-chrome-${width}.png`) })
       expect(await textUnderHeader(page)).toEqual([])
       expect(await firstLine()).toBe(before)
       expect(await page.locator('.reader').getAttribute('data-cfi')).toBe(cfi)
@@ -465,5 +466,198 @@ test.describe('fold anchoring', () => {
       expect(await cfi()).toBe(anchorCfi)
       expect(saved.length).toBe(savedBefore)
     })
+  }
+})
+
+// A layout switch must never show the old and the new layout together: after
+// tapping Auto while in Single the owner saw three pages (the old full-width
+// column in the middle of the new spread, half pages at both edges).
+test.describe('layout switch', () => {
+  const WORDS_ID = process.env.E2E_WORDS_BOOK_ID
+  test.skip(!WORDS_ID, 'set E2E_WORDS_BOOK_ID to a book made with the words fixture')
+
+  /** Install a tight-loop check of what is on screen; read the violations back with `violations`. */
+  const watchFrames = (page: Page, columns = true): Promise<void> =>
+    page.evaluate((checkColumns) => {
+      const w = window as unknown as { __bad: string[]; __frames: number; __gen?: number }
+      w.__bad = []
+      w.__frames = 0
+      const gen = (w.__gen = (w.__gen ?? 0) + 1) // a new watcher retires the old loop
+      const tick = (): void => {
+        if (w.__gen !== gen) return
+        w.__frames++
+        const reader = document.querySelector('.reader')!
+        const surface = document.querySelector('.reader__surface') as HTMLElement
+        const hidden = reader.classList.contains('reader--relayout')
+        const views = document.querySelectorAll('.reader__surface .epub-view').length
+        const iframes = document.querySelectorAll('.reader__surface iframe').length
+        if (views > 1 || iframes > 1) w.__bad.push(`${views} views / ${iframes} iframes`)
+        const frame = surface.querySelector('iframe') as HTMLIFrameElement | null
+        const doc = frame?.contentDocument
+        if (checkColumns && !hidden && frame && doc?.body) {
+          const box = surface.getBoundingClientRect()
+          const off = frame.getBoundingClientRect()
+          // One box fragment per paragraph per column: its left edge is the column's.
+          const starts = new Set<number>()
+          const rects = [...doc.body.querySelectorAll('p, h1, h2')].flatMap((e) => [
+            ...e.getClientRects(),
+          ])
+          for (const r of rects) {
+            const l = r.left + off.left
+            // Full lines inside the surface only; the clipped next column does not count.
+            if (r.width > 150 && l >= box.left - 2 && l < box.right - 100) starts.add(Math.round(l))
+          }
+          const want = reader.getAttribute('data-layout') === 'spread' ? 2 : 1
+          if (starts.size > want)
+            w.__bad.push(`${starts.size} columns on screen in ${want}-column layout`)
+          // Each column must start where the new layout puts it: the surface's
+          // left edge, or (spread) the right half. Anything else is the old
+          // layout's columns still in view.
+          const mid = box.left + box.width / 2
+          for (const x of starts) {
+            const left = x - box.left < 90
+            const right = want === 2 && Math.abs(x - mid) < 130
+            if (!left && !right)
+              w.__bad.push(
+                `a column starts at x=${x}, not where the ${want === 2 ? 'spread' : 'single'} layout puts it (surface ${Math.round(box.left)}+${Math.round(box.width)}, window ${innerWidth})`,
+              )
+          }
+        }
+        setTimeout(tick, 2)
+      }
+      tick()
+    }, columns)
+  const violations = async (page: Page): Promise<string[]> => {
+    const out = await page.evaluate(() => {
+      const w = window as unknown as { __bad: string[]; __frames: number }
+      return { bad: [...new Set(w.__bad)], frames: w.__frames }
+    })
+    expect(out.frames, 'the frame watcher ran').toBeGreaterThan(20)
+    return out.bad
+  }
+
+  test('only the new layout is ever on screen, and the position stays', async ({
+    browser,
+  }, info) => {
+    const W = 1088
+    const H = 821
+    const ctx = await browser.newContext({
+      baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
+      userAgent: WEBVIEW_UA,
+      viewport: { width: W, height: H },
+      deviceScaleFactor: 1,
+      hasTouch: true,
+    })
+    await ctx.addInitScript(() => {
+      if (!localStorage.getItem('lyceum.unfoldedLayout'))
+        localStorage.setItem('lyceum.unfoldedLayout', 'single')
+    })
+    const page = await ctx.newPage()
+    const saved: string[] = []
+    // Reading into the book would otherwise move the stored position under the
+    // other specs: swallow the saves, and count them.
+    await page.route(/\/sync/, (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      saved.push(route.request().url())
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    })
+    await page.goto(`/reader/${WORDS_ID}`)
+    await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
+    const reader = page.locator('.reader')
+    await expect.poll(() => reader.getAttribute('data-cfi')).not.toBe('')
+    for (let i = 0; i < 4; i++) {
+      const before = await reader.getAttribute('data-cfi')
+      await page.touchscreen.tap(W - 40, 400)
+      await expect.poll(() => reader.getAttribute('data-cfi'), { timeout: 20_000 }).not.toBe(before)
+    }
+    await page.waitForTimeout(1500)
+    const savedBefore = saved.length
+    const firstWord = (await visibleWordsOnScreen(page)).split(' ')[0]!
+    expect(firstWord).not.toBe('')
+
+    await page.locator('.circle--aa').click()
+    const seg = (name: string) =>
+      page.getByRole('group', { name: 'Layout when unfolded' }).getByRole('button', { name })
+    await expect(seg('Auto')).toBeVisible()
+    await watchFrames(page)
+
+    const settle = async (layout: 'spread' | 'wide', label: string): Promise<void> => {
+      await expect(reader, label).toHaveAttribute('data-layout', layout, { timeout: 10_000 })
+      await expect(reader, label).not.toHaveClass(/reader--relayout/, { timeout: 10_000 })
+      // Exactly one rendered section; its text is the one the reader had.
+      await expect(page.locator('.reader__surface .epub-view'), label).toHaveCount(1)
+      await expect(page.locator('.reader__surface iframe'), label).toHaveCount(1)
+    }
+    const shot = (name: string): Promise<Buffer> =>
+      page.screenshot({ path: info.outputPath(`${name}.png`) })
+
+    const hop: [string, () => Promise<void>, 'spread' | 'wide'][] = [
+      ['Single -> Auto (Spread at 1088)', () => seg('Auto').click(), 'spread'],
+      ['Auto -> Single', () => seg('Single').click(), 'wide'],
+      ['Single -> Spread', () => seg('Spread').click(), 'spread'],
+      ['Spread -> Single', () => seg('Single').click(), 'wide'],
+      ['Single -> Auto again', () => seg('Auto').click(), 'spread'],
+    ]
+    for (const [label, act, layout] of hop) {
+      await act()
+      await page.waitForTimeout(40)
+      await shot(`just-after-${layout}`)
+      await settle(layout, label)
+      await page.waitForTimeout(600)
+      await shot(`settled-${layout}`)
+      expect.soft(await visibleWordsOnScreen(page), `${label}: position kept`).toContain(firstWord)
+    }
+
+    // Auto flipping because the text size changes.
+    for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Larger text' }).click()
+    await settle('wide', 'text size up flips Auto to Single')
+    for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Smaller text' }).click()
+    await settle('spread', 'text size down flips Auto back to Spread')
+
+    // Rapid taps, the popover open all the while.
+    for (let i = 0; i < 9; i++)
+      await seg(['Single', 'Spread', 'Auto'][i % 3]!).click({ noWaitAfter: true })
+    await settle('spread', 'rapid taps end on Auto = Spread')
+
+    expect(await violations(page), 'no frame ever showed two layouts or two views').toEqual([])
+    // Window resize across the Auto threshold (Auto at 690 and 600px is Single).
+    // Between the window changing and the app hearing about it the old layout is
+    // legitimately still there, so this part only insists on a single view.
+    await watchFrames(page, false)
+    for (const w of [690, 1088, 600, 1088]) {
+      await page.setViewportSize({ width: w, height: H })
+      await page.waitForTimeout(60)
+    }
+    await settle('spread', 'resize back to 1088')
+    await page.waitForTimeout(800)
+
+    expect(await violations(page), 'no frame ever showed two layouts or two views').toEqual([])
+    expect(saved.length, 'a layout switch writes no reading position').toBe(savedBefore)
+    await ctx.close()
+  })
+
+  async function visibleWordsOnScreen(page: Page): Promise<string> {
+    return page
+      .frameLocator('.reader__surface iframe')
+      .locator('body')
+      .evaluate((body) => {
+        const doc = body.ownerDocument
+        const win = doc.defaultView!
+        const holder = win.frameElement!.closest('.epub-container') as HTMLElement
+        const left = holder.scrollLeft
+        const right = left + holder.clientWidth
+        const out: string[] = []
+        const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          for (const m of (n.textContent ?? '').matchAll(/wd\d{5}/g)) {
+            const r = doc.createRange()
+            r.setStart(n, m.index!)
+            r.setEnd(n, m.index! + m[0].length)
+            const b = r.getClientRects()[0]
+            if (b && b.left >= left - 1 && b.right <= right + 1) out.push(m[0])
+          }
+        }
+        return out.join(' ')
+      })
   }
 })
