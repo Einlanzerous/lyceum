@@ -22,6 +22,16 @@ void main() {
       find.descendant(of: detail(), matching: find.text(t));
   Finder card(String title) =>
       find.byWidgetPredicate((w) => w is BookCard && w.book.title == title);
+  double listWidth(WidgetTester t) => t
+      .getSize(
+        find
+            .descendant(
+              of: find.byType(WideLibrary),
+              matching: find.byType(SizedBox),
+            )
+            .first,
+      )
+      .width;
   bool selected(WidgetTester t, String title) =>
       t.widget<BookCard>(card(title).first).selected;
 
@@ -31,22 +41,57 @@ void main() {
       await screenshot(tester, '146-unfolded');
       expect(find.byType(LyceumNavRail), findsOneWidget);
       expect(tester.getSize(find.byType(WideLibrary)).width, 673 - 68);
-      expect(
-        tester
-            .getSize(
-              find
-                  .descendant(
-                    of: find.byType(WideLibrary),
-                    matching: find.byType(SizedBox),
-                  )
-                  .first,
-            )
-            .width,
-        kListPaneWidth,
-      );
+      expect(listWidth(tester), listPaneWidth(673 - 68));
       expect(detail(), findsOneWidget);
       // The phone header is gone.
       expect(find.text('All Books'), findsNothing);
+    });
+
+    test('list pane is ~70% with minimums', () {
+      // 600dp-ish: list minimum wins; detail takes the rest.
+      expect(listPaneWidth(532), 298);
+      expect(listPaneWidth(605), closeTo(305, 0.01)); // 673 - 68, detail 300
+      expect(listPaneWidth(652), closeTo(352, 0.01)); // 720 - 68
+      expect(listPaneWidth(832), closeTo(532, 0.01)); // 900 - 68
+      expect(listPaneWidth(1020), closeTo(714, 0.01)); // 1088 - 68
+      for (final w in [605.0, 652.0, 832.0, 1020.0]) {
+        expect(w - listPaneWidth(w), greaterThanOrEqualTo(kDetailPaneMinWidth));
+      }
+    });
+
+    libraryTest('panes at 600, 673, 720, 900 and 1088dp', (tester) async {
+      for (final w in [600.0, 673.0, 720.0, 900.0, 1088.0]) {
+        await pumpLibrary(tester, size: Size(w, 821));
+        expect(find.byType(LyceumNavRail), findsOneWidget, reason: '$w');
+        final list = listWidth(tester);
+        expect(list, listPaneWidth(w - 68), reason: '$w');
+        expect(list, greaterThanOrEqualTo(kListPaneMinWidth), reason: '$w');
+        expect(detail(), findsOneWidget, reason: '$w');
+        if (w >= 673) {
+          expect(
+            tester.getSize(detail()).width,
+            greaterThanOrEqualTo(kDetailPaneMinWidth - 1),
+            reason: '$w',
+          );
+        }
+      }
+    });
+
+    libraryTest('the cover grid adds columns in a wide list pane', (
+      tester,
+    ) async {
+      int columns(WidgetTester t) => {
+        for (final c in t.widgetList<BookCard>(find.byType(BookCard)).indexed)
+          t.getTopLeft(find.byType(BookCard).at(c.$1)).dx.round(),
+      }.length;
+      await pumpLibrary(tester, size: foldSize);
+      expect(columns(tester), 3);
+      await pumpLibrary(tester, size: const Size(1088, 821));
+      await screenshot(tester, '146-unfolded-1088');
+      expect(columns(tester), greaterThan(3));
+      // Tiles stay near the folded phone grid's size, not three huge covers.
+      final w = tester.getSize(find.byType(BookCard).first).width;
+      expect(w, inInclusiveRange(120, 190));
     });
 
     libraryTest('the list pane is three columns', (tester) async {
