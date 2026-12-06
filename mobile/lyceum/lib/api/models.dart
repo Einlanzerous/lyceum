@@ -51,7 +51,7 @@ class Book {
   final String? reviewState;
 
   /// Stable issue codes for a pending book — `no_isbn`, `no_cover`,
-  /// `low_quality_cover`, `suspicious_title`, `possible_duplicate`. Empty for a
+  /// `low_quality_cover`, `suspicious_title`, `possible_duplicate`, `path_mismatch`. Empty for a
   /// published book. Unknown codes are shown verbatim rather than dropped: a
   /// server newer than the app is the normal case for a self-hosted install,
   /// and a flag nobody can see is worse than an ugly one.
