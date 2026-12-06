@@ -47,14 +47,15 @@ void main() {
       expect(find.text('All Books'), findsNothing);
     });
 
-    test('list pane is ~70% with minimums', () {
-      // 600dp-ish: list minimum wins; detail takes the rest.
+    test('list is sized from its three columns, detail gets the rest', () {
+      // ~600dp: list minimum, detail takes what is left (under its minimum).
       expect(listPaneWidth(532), 298);
-      expect(listPaneWidth(605), closeTo(305, 0.01)); // 673 - 68, detail 300
-      expect(listPaneWidth(652), closeTo(352, 0.01)); // 720 - 68
-      expect(listPaneWidth(832), closeTo(532, 0.01)); // 900 - 68
-      expect(listPaneWidth(1020), closeTo(714, 0.01)); // 1088 - 68
-      for (final w in [605.0, 652.0, 832.0, 1020.0]) {
+      expect(listPaneWidth(605), 298); // 673dp
+      expect(listPaneWidth(652), 298); // 720dp
+      expect(listPaneWidth(832), closeTo(472, 0.01)); // 900dp, detail 360
+      expect(listPaneWidth(1020), kListPaneIdealWidth); // 1088dp
+      expect(kListPaneIdealWidth, 495);
+      for (final w in [832.0, 1020.0]) {
         expect(w - listPaneWidth(w), greaterThanOrEqualTo(kDetailPaneMinWidth));
       }
     });
@@ -67,31 +68,31 @@ void main() {
         expect(list, listPaneWidth(w - 68), reason: '$w');
         expect(list, greaterThanOrEqualTo(kListPaneMinWidth), reason: '$w');
         expect(detail(), findsOneWidget, reason: '$w');
-        if (w >= 673) {
+        if (w >= 900) {
           expect(
             tester.getSize(detail()).width,
             greaterThanOrEqualTo(kDetailPaneMinWidth - 1),
             reason: '$w',
           );
         }
+        // Always exactly three covers across.
+        final xs = {
+          for (var i = 0; i < 5; i++)
+            tester.getTopLeft(find.byType(BookCard).at(i)).dx.round(),
+        };
+        expect(xs.length, 3, reason: '$w');
+        await screenshot(tester, '146-w${w.round()}');
       }
     });
 
-    libraryTest('the cover grid adds columns in a wide list pane', (
+    libraryTest('1088dp: three covers across, tiles near the phone grid', (
       tester,
     ) async {
-      int columns(WidgetTester t) => {
-        for (final c in t.widgetList<BookCard>(find.byType(BookCard)).indexed)
-          t.getTopLeft(find.byType(BookCard).at(c.$1)).dx.round(),
-      }.length;
-      await pumpLibrary(tester, size: foldSize);
-      expect(columns(tester), 3);
       await pumpLibrary(tester, size: const Size(1088, 821));
       await screenshot(tester, '146-unfolded-1088');
-      expect(columns(tester), greaterThan(3));
-      // Tiles stay near the folded phone grid's size, not three huge covers.
       final w = tester.getSize(find.byType(BookCard).first).width;
-      expect(w, inInclusiveRange(120, 190));
+      expect(w, inInclusiveRange(130, 150));
+      expect(tester.getSize(detail()).width, greaterThan(500));
     });
 
     libraryTest('the list pane is three columns', (tester) async {
