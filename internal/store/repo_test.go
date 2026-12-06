@@ -634,3 +634,50 @@ func TestSaveBlobs(t *testing.T) {
 		t.Fatalf("expected empty cover path, got %q", noCover)
 	}
 }
+
+func TestBookDescriptionAndYearRoundTrip(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+
+	b, err := s.InsertBook(ctx, Book{Title: "A", FilePath: "/x/a.epub", FileHash: "desc-a",
+		Description: "A blurb.", PublishedYear: 1965})
+	if err != nil {
+		t.Fatalf("InsertBook: %v", err)
+	}
+	if b.Description != "A blurb." || b.PublishedYear != 1965 {
+		t.Fatalf("inserted = %q / %d", b.Description, b.PublishedYear)
+	}
+
+	// Unknown stays unknown: NULL in, zero value out, never year 0 in a column.
+	bare, err := s.InsertBook(ctx, Book{Title: "B", FilePath: "/x/b.epub", FileHash: "desc-b"})
+	if err != nil {
+		t.Fatalf("InsertBook: %v", err)
+	}
+	var nulls bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT description IS NULL AND published_year IS NULL FROM books WHERE id = $1`, bare.ID).Scan(&nulls); err != nil || !nulls {
+		t.Fatalf("bare book columns should be NULL (err=%v)", err)
+	}
+
+	// A re-stamped file updates them in place.
+	up, err := s.UpdateBookContent(ctx, b.ID, Book{Title: "A", FilePath: "/x/a2.epub", FileHash: "desc-a2",
+		Description: "New blurb.", PublishedYear: 2001})
+	if err != nil {
+		t.Fatalf("UpdateBookContent: %v", err)
+	}
+	if up.Description != "New blurb." || up.PublishedYear != 2001 {
+		t.Fatalf("updated = %q / %d", up.Description, up.PublishedYear)
+	}
+
+	// The backfill setter touches only those two columns and can clear them.
+	set, err := s.UpdateBookDescription(ctx, bare.ID, "Filled.", 1999)
+	if err != nil {
+		t.Fatalf("UpdateBookDescription: %v", err)
+	}
+	if set.Description != "Filled." || set.PublishedYear != 1999 || set.Title != "B" {
+		t.Fatalf("set = %+v", set)
+	}
+	if _, err := s.UpdateBookDescription(ctx, 999999, "x", 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing id err = %v, want ErrNotFound", err)
+	}
+}

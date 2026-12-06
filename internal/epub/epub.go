@@ -39,6 +39,12 @@ type Metadata struct {
 	Series      string
 	SeriesIndex float64
 
+	// Description is the dc:description as plain text (markup stripped, at most
+	// MaxDescriptionRunes), empty if the EPUB has none. PublishedYear is the
+	// four-digit year of the dc:date, 0 if unknown (see publicationYear).
+	Description   string
+	PublishedYear int
+
 	CoverData      []byte
 	CoverMediaType string
 }
@@ -66,7 +72,13 @@ type opfPackage struct {
 		Creators    []string `xml:"creator"`
 		Languages   []string `xml:"language"`
 		Identifiers []string `xml:"identifier"`
-		Metas       []struct {
+		// Descriptions keeps the raw inner XML: a description may hold XHTML
+		// child elements, CDATA or entity-escaped HTML, and plainText sorts it out.
+		Descriptions []struct {
+			Inner string `xml:",innerxml"`
+		} `xml:"description"`
+		Dates []opfDate `xml:"date"`
+		Metas []struct {
 			Name    string `xml:"name,attr"`
 			Content string `xml:"content,attr"`
 			// EPUB3 refinement form: <meta property="...">value</meta>. Refines
@@ -86,6 +98,13 @@ type opfPackage struct {
 			IDRef string `xml:"idref,attr"`
 		} `xml:"itemref"`
 	} `xml:"spine"`
+}
+
+// opfDate is a dc:date. Event is the OPF 2 opf:event attribute, which some
+// files use to say which date is the original publication.
+type opfDate struct {
+	Value string `xml:",chardata"`
+	Event string `xml:"event,attr"`
 }
 
 type manifestItem struct {
@@ -139,6 +158,13 @@ func Parse(r io.ReaderAt, size int64) (*Metadata, error) {
 		Identifiers: nonEmpty(pkg.Metadata.Identifiers),
 	}
 	md.Series, md.SeriesIndex = resolveSeries(pkg)
+	for _, d := range pkg.Metadata.Descriptions {
+		if text := plainText(d.Inner); text != "" {
+			md.Description = text
+			break
+		}
+	}
+	md.PublishedYear = publicationYear(pkg.Metadata.Dates)
 
 	if href, mt := resolveCover(pkg); href != "" {
 		// Cover hrefs are relative to the OPF's directory.
