@@ -10,7 +10,9 @@ import { useTheme, type Theme } from '@/theme'
 import { useReadingFont } from '@/reader/readingFont'
 import { useLineSpacing } from '@/reader/lineSpacing'
 import { READING_FONTS, resolveFontFamily } from '@/reader/font'
-import { LINE_SPACINGS } from '@/reader/theme'
+import { FONT_SIZE_DEFAULT, LINE_SPACINGS } from '@/reader/theme'
+import { useLayoutPreference } from '@/reader/layoutPreference'
+import type { UnfoldedPreference } from '@/reader/layout'
 import { WIDE_MEASURE_PX, baseFontPxFor, spreadGapPx, useReaderLayout } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
@@ -59,7 +61,14 @@ const didResume = ref(false)
 
 // Layout: the unfolded Fold gets the wide single column (LYCM-151); everything
 // else — phones, desktop and tablet browsers — keeps today's reader.
-const { layout, widthPx } = useReaderLayout()
+const fontSize = ref(FONT_SIZE_DEFAULT)
+const { layout, widthPx } = useReaderLayout(fontSize)
+const { preference: layoutPreference, set: setLayoutPreference } = useLayoutPreference()
+const layoutOptions: { value: UnfoldedPreference; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'spread', label: 'Spread' },
+  { value: 'single', label: 'Single' },
+]
 // 'wide' covers every unfolded layout for the chrome (header, Aa, tap zones);
 // `spread` is the two-page one (LYCM-152, frame 36a).
 const wide = computed(() => layout.value !== 'standard')
@@ -67,6 +76,7 @@ const spread = computed(() => layout.value === 'spread')
 const baseFontPx = computed(() => baseFontPxFor(layout.value))
 const spreadGap = computed(() => spreadGapPx(widthPx.value))
 const reader = useReader(container, bookId.value, {
+  fontSize,
   baseFontPx,
   spread,
   spreadGap,
@@ -93,7 +103,10 @@ const rightPage = computed(() =>
 watch(
   spread,
   (isSpread) => {
-    chromeHidden.value = isSpread
+    // Not while the settings popover is open: Auto can flip to Spread under the
+    // user's thumb as they step the text size, and hiding the chrome then would
+    // take the popover away mid-adjustment.
+    chromeHidden.value = isSpread && !settingsOpen.value
   },
   { immediate: true },
 )
@@ -255,6 +268,27 @@ onBeforeUnmount(() => {
       <div v-if="settingsOpen" class="rset">
         <div class="rset__scrim" @click="settingsOpen = false" />
         <div class="rset__panel" role="dialog" aria-label="Reading settings">
+          <!-- Only where there is an unfolded layout to choose (frame 36b). -->
+          <div v-if="wide" class="rset__row rset__row--stack rset__layout">
+            <span class="rset__eyebrow">Layout when unfolded</span>
+            <div class="lseg" role="group" aria-label="Layout when unfolded">
+              <button
+                v-for="opt in layoutOptions"
+                :key="opt.value"
+                type="button"
+                class="lseg__btn"
+                :class="{ 'is-active': layoutPreference === opt.value }"
+                :aria-pressed="layoutPreference === opt.value"
+                @click="setLayoutPreference(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <p class="rset__help">
+              <b>Auto</b> picks Spread once each half fits 40ch at your text size; otherwise Single.
+            </p>
+          </div>
+
           <div class="rset__row">
             <span class="rset__label">Text size</span>
             <div class="rset__size">
@@ -639,6 +673,52 @@ onBeforeUnmount(() => {
   text-align: center;
   font: 600 12px var(--font-ui);
   color: var(--dim);
+}
+
+/* Frame 36b draws the popover solid; the see-through default lets a spread's
+   text show through it. */
+.reader--wide .rset__panel {
+  background: var(--surface-raised);
+}
+
+/* Layout when unfolded (frame 36b): label, a boxed segmented control, help. */
+.rset__layout {
+  gap: 9px;
+}
+.rset__eyebrow {
+  font: 800 10px var(--font-ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.lseg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--bg);
+}
+.lseg__btn {
+  flex: 1;
+  padding: 8px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 700 12px var(--font-ui);
+  cursor: pointer;
+}
+.lseg__btn.is-active {
+  background: var(--brass);
+  color: var(--on-brass);
+}
+.rset__help {
+  margin: 0;
+  font: 400 11.5px/1.5 var(--font-ui);
+  color: var(--muted);
+}
+.rset__help b {
+  color: var(--reading);
 }
 
 /* segmented control — mirrors the Settings page */
