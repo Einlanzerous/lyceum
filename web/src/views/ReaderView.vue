@@ -661,8 +661,15 @@ onBeforeUnmount(() => {
 
 /* Wide single column (LYCM-151, frame 36b): the unfolded Fold. Placed after the
    760px phone block so it wins at unfolded widths on either side of it. */
+/* The text starts below the header band whether or not the chrome is showing,
+   so no control ever sits on a line of text and toggling the chrome never
+   reflows the page. The band is the bar's padding plus its tallest control
+   (the 38px Aa/menu circles), so the Android status-bar inset moves it. */
+.reader--wide {
+  --rbar-h: calc(max(18px, env(safe-area-inset-top)) + 56px);
+}
 .reader--wide .reader__surface {
-  top: 64px;
+  top: calc(var(--rbar-h) + 14px);
   bottom: 64px;
   width: var(--wide-col, 70%);
 }
