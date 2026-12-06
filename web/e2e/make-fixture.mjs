@@ -13,14 +13,12 @@ import JSZip from 'jszip'
 
 const tag = process.argv[3] ?? 'fixed'
 
-const paragraphs = Array.from(
-  { length: 120 },
-  (_, i) =>
-    `<p>Section ${i + 1}. ` +
-    'Sing, O goddess, the anger of Achilles son of Peleus, that brought ' +
-    'countless ills upon the Achaeans. Many a brave soul did it send hurrying ' +
-    'down to Hades, and many a hero did it yield a prey to dogs and vultures. ' +
-    '</p>',
+const paragraphs = Array.from({ length: 120 }, (_, i) =>
+  `<p>Section ${i + 1}. ` +
+  'Sing, O goddess, the anger of Achilles son of Peleus, that brought ' +
+  'countless ills upon the Achaeans. Many a brave soul did it send hurrying ' +
+  'down to Hades, and many a hero did it yield a prey to dogs and vultures. ' +
+  '</p>',
 ).join('\n')
 
 const chapter = `<?xml version="1.0" encoding="utf-8"?>
