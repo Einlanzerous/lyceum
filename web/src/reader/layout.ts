@@ -19,11 +19,20 @@ export const BASE_FONT_PX = 16
 export const UNFOLDED_BASE_FONT_PX = 18
 
 /**
- * Reader column width at the 100% step, in px, in the wide single layout
- * (frame 36b: 540px drawn, about 65ch of 18px type). It scales with the size
- * ladder so the measure stays about 65 characters as type grows.
+ * The wide single column keeps frame 36b's *proportion*, not its pixels: the
+ * frame is drawn ~720px wide with a 540px column (75%), but the real unfolded
+ * Fold is ~1088 CSS px wide, where 540px would be half the screen and narrower
+ * than the reader it replaces. So the column is a share of the viewport...
  */
-export const WIDE_MEASURE_PX = 540
+export const WIDE_COLUMN_FRACTION = 0.7
+/** ...and never narrower than the pre-LYCM-151 reader (720px, or the width less margins). */
+const PREVIOUS_READER_MAX_PX = 720
+const PREVIOUS_READER_MARGIN_PX = 40
+
+export function wideColumnWidthPx(viewportPx: number): number {
+  const previous = Math.min(PREVIOUS_READER_MAX_PX, viewportPx - PREVIOUS_READER_MARGIN_PX)
+  return Math.round(Math.min(viewportPx, Math.max(WIDE_COLUMN_FRACTION * viewportPx, previous)))
+}
 
 export type ReaderLayout = 'standard' | 'wide'
 

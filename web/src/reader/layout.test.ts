@@ -6,6 +6,7 @@ import {
   baseFontPxFor,
   isAndroidWebView,
   resolveReaderLayout,
+  wideColumnWidthPx,
 } from './layout'
 
 const WEBVIEW_UA =
@@ -47,5 +48,19 @@ describe('baseFontPxFor', () => {
     expect(baseFontPxFor('wide')).toBe(UNFOLDED_BASE_FONT_PX)
     expect(baseFontPxFor('standard')).toBe(BASE_FONT_PX)
     expect(UNFOLDED_BASE_FONT_PX).toBe(18)
+  })
+})
+
+describe('wideColumnWidthPx (LYCM-151)', () => {
+  it('is about 70% of the real 1088px unfolded Fold, wider than the 720px reader it replaces', () => {
+    expect(wideColumnWidthPx(1088)).toBe(762)
+    expect(wideColumnWidthPx(1088)).toBeGreaterThan(720)
+  })
+  it('is never narrower than the pre-LYCM-151 reader, down to 600px', () => {
+    for (const w of [600, 690, 759, 761, 820, 1088]) {
+      expect(wideColumnWidthPx(w)).toBeGreaterThanOrEqual(Math.min(720, w - 40))
+      expect(wideColumnWidthPx(w)).toBeLessThanOrEqual(w)
+    }
+    expect(wideColumnWidthPx(690)).toBe(650)
   })
 })

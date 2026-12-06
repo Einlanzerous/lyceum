@@ -11,7 +11,7 @@ import { useReadingFont } from '@/reader/readingFont'
 import { useLineSpacing } from '@/reader/lineSpacing'
 import { READING_FONTS, resolveFontFamily } from '@/reader/font'
 import { LINE_SPACINGS } from '@/reader/theme'
-import { WIDE_MEASURE_PX, baseFontPxFor, useReaderLayout } from '@/reader/layout'
+import { baseFontPxFor, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -59,7 +59,7 @@ const didResume = ref(false)
 
 // Layout: the unfolded Fold gets the wide single column (LYCM-151); everything
 // else — phones, desktop and tablet browsers — keeps today's reader.
-const { layout } = useReaderLayout()
+const { layout, widthPx } = useReaderLayout()
 const wide = computed(() => layout.value === 'wide')
 const baseFontPx = computed(() => baseFontPxFor(layout.value))
 const reader = useReader(container, bookId.value, {
@@ -170,9 +170,7 @@ onBeforeUnmount(() => {
   <div
     class="reader"
     :class="{ 'reader--chromeless': chromeHidden, 'reader--wide': wide }"
-    :style="
-      wide ? { '--measure': `${(WIDE_MEASURE_PX * reader.fontSize.value) / 100}px` } : undefined
-    "
+    :style="wide ? { '--wide-col': `${wideColumnWidthPx(widthPx)}px` } : undefined"
     :data-layout="layout"
     :data-cfi="reader.cfi.value"
     :data-progress="reader.progress.value"
@@ -666,7 +664,7 @@ onBeforeUnmount(() => {
 .reader--wide .reader__surface {
   top: 64px;
   bottom: 64px;
-  width: min(var(--measure, 540px), calc(100% - 80px));
+  width: var(--wide-col, 70%);
 }
 
 /* ── Side nav ── */
