@@ -321,14 +321,18 @@ test.describe('fold anchoring', () => {
         return out
       })
 
-  for (const startLayout of ['single', 'spread'] as const) {
-    test(`ten fold/unfold cycles from ${startLayout}: no drift, first word stays, nothing saved`, async ({
+  for (const [startLayout, unfoldedW, unfoldedH] of [
+    ['single', 690, 829],
+    ['spread', 690, 829],
+    ['spread', 1088, 821], // the real unfolded Fold
+  ] as const) {
+    test(`ten fold/unfold cycles from ${startLayout} at ${unfoldedW}px: no drift, first word stays, nothing saved`, async ({
       browser,
     }) => {
       const ctx = await browser.newContext({
         baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
         userAgent: WEBVIEW_UA,
-        viewport: { width: 690, height: 829 },
+        viewport: { width: unfoldedW, height: unfoldedH },
         deviceScaleFactor: 2.625,
         hasTouch: true,
       })
@@ -351,7 +355,7 @@ test.describe('fold anchoring', () => {
       // Read a way into the book by turning pages.
       for (let i = 0; i < 6; i++) {
         const before = await cfi()
-        await page.touchscreen.tap(startLayout === 'spread' ? 600 : 650, 400)
+        await page.touchscreen.tap(unfoldedW - 40, 400)
         await expect.poll(cfi, { timeout: 20_000 }).not.toBe(before)
       }
       await page.waitForTimeout(1500) // let the debounced save go out
@@ -365,7 +369,7 @@ test.describe('fold anchoring', () => {
         await page.setViewportSize({ width: 344, height: 882 })
         await page.waitForTimeout(900)
         expect(await visibleWords(page), `folded, cycle ${i}`).toContain(firstWord)
-        await page.setViewportSize({ width: 690, height: 829 })
+        await page.setViewportSize({ width: unfoldedW, height: unfoldedH })
         await page.waitForTimeout(900)
         expect(await visibleWords(page), `unfolded, cycle ${i}`).toContain(firstWord)
         expect(await cfi(), `cycle ${i}`).toBe(anchorCfi)
@@ -374,7 +378,7 @@ test.describe('fold anchoring', () => {
       // A reflow alone writes nothing.
       expect(saved.length).toBe(savedBefore)
       // Switching Spread / Single moves nothing either.
-      await page.touchscreen.tap(345, 20)
+      await page.touchscreen.tap(unfoldedW / 2, 20)
       await page.locator('.circle--aa').click()
       const group = page.getByRole('group', { name: 'Layout when unfolded' })
       for (const name of ['Single', 'Spread', 'Single', 'Spread']) {
