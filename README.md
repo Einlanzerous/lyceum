@@ -258,9 +258,11 @@ differ, the wanted row's wins and the output prints the one that is dropped.
     lyceum reconcile-wanted           # dry run
     lyceum reconcile-wanted --apply   # perform the links
 
-Back up the database before `--apply`. Each link runs in one transaction that
-locks the wanted row, the book and its own rows and re-checks them, so a row
-that changed since the dry run is skipped rather than folded blind. A second
+Back up the database before `--apply`. `--apply` computes its own plan, and
+each link runs in one transaction that locks the wanted row, the book and its
+own rows and re-checks them, so a row that changed meanwhile is skipped or
+blocked rather than folded blind. Compare the `deleted` lines it prints with
+the dry run you approved. A second
 run changes nothing. There is no fuzzy matching: a title spelled differently,
 or a link the verdict calls blocked, is left for a person.
 

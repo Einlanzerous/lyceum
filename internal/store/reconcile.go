@@ -167,6 +167,18 @@ func reconcileTx(ctx context.Context, tx pgx.Tx, wantedID, bookID int64, apply b
 	}
 	res.Book = &book.ReconcileBook
 
+	// A second published book with the same title and author makes the join a
+	// guess, however the plan saw it.
+	twins, err := otherPublishedMatches(ctx, tx, book.ReconcileBook)
+	if err != nil {
+		return ReconcileResult{}, err
+	}
+	if len(twins) > 0 {
+		res.Verdict = VerdictAmbiguous
+		res.Reason = fmt.Sprintf("books %s also match the title and author", joinIDs(twins))
+		return res, nil
+	}
+
 	// Another wanted row for the same book makes the join a guess.
 	others, err := wantedMatchingInTx(ctx, tx, wanted.row, wantedID)
 	if err != nil {
@@ -490,4 +502,29 @@ func joinIDs(ids []int64) string {
 		s[i] = fmt.Sprint(id)
 	}
 	return strings.Join(s, ", ")
+}
+
+// otherPublishedMatches returns the ids of other published books whose
+// normalised title and author equal b's.
+func otherPublishedMatches(ctx context.Context, tx pgx.Tx, b ReconcileBook) ([]int64, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, title, COALESCE(author, '') FROM books
+		  WHERE COALESCE(review_state, 'published') = 'published' AND id <> $1 ORDER BY id`, b.ID)
+	if err != nil {
+		return nil, fmt.Errorf("store: reconcile: other books: %w", err)
+	}
+	defer rows.Close()
+	bt, ba := dedup.NormalizeTitle(b.Title), dedup.NormalizeAuthor(b.Author)
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var t, a string
+		if err := rows.Scan(&id, &t, &a); err != nil {
+			return nil, fmt.Errorf("store: reconcile: scan other book: %w", err)
+		}
+		if dedup.NormalizeTitle(t) == bt && dedup.NormalizeAuthor(a) == ba {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
 }

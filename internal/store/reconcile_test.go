@@ -447,3 +447,23 @@ func TestReconcileTxHoldsRowLocks(t *testing.T) {
 		t.Fatalf("book row err=%v, want locked", err)
 	}
 }
+
+// A second published twin that appears after planning makes the join ambiguous
+// even when the store is asked directly.
+func TestReconcileWantedRowRechecksBookTwins(t *testing.T) {
+	e := newRC(t)
+	book := e.book("Twin Title", "Twin Author", ReviewPublished)
+	w := e.wanted("9780000000149", "Twin Title", "Twin Author", "")
+	if e.plan()[w.ID].Verdict != VerdictLink {
+		t.Fatal("setup: want link")
+	}
+	e.book("Twin Title", "Twin Author", ReviewPublished)
+	before := e.snapshot()
+	got, err := e.s.ReconcileWantedRow(e.ctx, w.ID, book.ID)
+	if err != nil || got.Verdict != VerdictAmbiguous || got.Applied {
+		t.Fatalf("got = %+v err=%v", got, err)
+	}
+	if e.snapshot() != before {
+		t.Fatal("changed data")
+	}
+}
