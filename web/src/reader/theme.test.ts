@@ -221,3 +221,18 @@ describe('readerCss', () => {
     }
   })
 })
+
+describe('readerCss base size (LYCM-151)', () => {
+  it('keeps the browser base by default and when 16px is asked for', () => {
+    expect(ruleFor(readerCss(BASE), 'html')).toContain('font-size: 100% !important')
+    expect(ruleFor(readerCss({ ...BASE, basePx: 16 }), 'html')).toContain(
+      'font-size: 100% !important',
+    )
+  })
+
+  it('pins the 100% step to 18px for the unfolded layout', () => {
+    const css = readerCss({ ...BASE, basePx: 18 })
+    expect(ruleFor(css, 'html')).toContain('font-size: 18px !important')
+    expect(ruleFor(css, 'body')).toContain('font-size: 100% !important')
+  })
+})

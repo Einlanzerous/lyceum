@@ -76,6 +76,11 @@ export interface ReaderStyleOptions {
   lineSpacing: LineSpacingId
   /** Typeface to impose, or null to keep the book's own faces. */
   fontFamily: string | null
+  /**
+   * The px size the 100% step stands for. Omitted (or 16) keeps the browser's
+   * own base; the unfolded Fold layout passes 18 (LYCM-151).
+   */
+  basePx?: number
 }
 
 // The elements that actually carry the prose. Sizing only `body` is what left
@@ -199,7 +204,7 @@ export function readerCss(opts: ReaderStyleOptions): string {
 /* Pin the base the size ladder is a percentage of, so 100% means the same
    thing in every book, and stop the Android WebView inflating text on its own. */
 html${SPECIFICITY} {
-  font-size: 100% !important;
+  font-size: ${opts.basePx && opts.basePx !== 16 ? `${opts.basePx}px` : '100%'} !important;
   -webkit-text-size-adjust: 100% !important;
   text-size-adjust: 100% !important;
 }

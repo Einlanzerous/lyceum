@@ -35,6 +35,8 @@ export interface UseReaderOptions {
   initialCfi?: () => string | null | Promise<string | null>
   /** Called after every relocate (page turn, jump) with the new position. */
   onRelocate?: (info: RelocateInfo) => void
+  /** The px size the 100% step of the size ladder stands for (default 16). */
+  baseFontPx?: Ref<number>
 }
 
 export interface ReaderControls {
@@ -113,6 +115,7 @@ export function useReader(
       fontSizePct: fontSize.value,
       lineSpacing: lineSpacing.value,
       fontFamily: resolveFontFamily(font.value),
+      basePx: options.baseFontPx?.value,
     }
   }
 
@@ -325,7 +328,7 @@ export function useReader(
 
   // Re-style the rendered sections whenever a reading preference changes — the
   // app theme, or the typeface / line spacing chosen here or in Settings.
-  watch([theme, font, lineSpacing], applyStyles)
+  watch([theme, font, lineSpacing, () => options.baseFontPx?.value], applyStyles)
 
   onMounted(() => void load())
 
