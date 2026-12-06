@@ -230,6 +230,40 @@ recorded before any digital file exists.
   it. The Bindery side lives in
   [`argosy-acquisition`](../../construct-server/services/argosy-acquisition).
 
+### Reconciling wanted titles with books already on the shelf (`reconcile-wanted`)
+
+A title can sit in `inventory` as `wanted` while its EPUB is already on the
+shelf under another ISBN: ingest could not join them and opened a row of its
+own for the book. `lyceum reconcile-wanted` links such a pair. It uses the same
+environment as the server and, by default, is a **dry run**: it writes nothing
+and prints one verdict with a reason for every `wanted` row that has no book.
+
+- **link**: exactly one *published* book has the same normalized title and
+  author (the dedup rules: case, accents, punctuation, a leading article,
+  "Surname, Given") and no other wanted row matches that book.
+- **no match**: no published book matches. A held book that matches is never
+  linked; approve it in review first.
+- **ambiguous**: two or more books match, or two wanted rows match one book.
+- **blocked**: the book already owns an inventory row that differs from the
+  wanted row in normalized title or author, or carries a different `work_id`.
+  The verdict names both rows and nothing is written.
+
+Folding a link **deletes the book's own inventory rows**, so for each link the
+dry run lists every row it would delete with its ISBNs, `work_id`, series and
+index. The ISBNs move to the wanted row, which also takes the deleted row's
+`work_id` and series intent when it has none, and the series intent is applied
+to a book that has no series. If both rows carry a series intent and they
+differ, the wanted row's wins and the output prints the one that is dropped.
+
+    lyceum reconcile-wanted           # dry run
+    lyceum reconcile-wanted --apply   # perform the links
+
+Back up the database before `--apply`. Each link runs in one transaction that
+locks the wanted row, the book and its own rows and re-checks them, so a row
+that changed since the dry run is skipped rather than folded blind. A second
+run changes nothing. There is no fuzzy matching: a title spelled differently,
+or a link the verdict calls blocked, is left for a person.
+
 ## Roadmap (Switchyard epics)
 
 | Epic     | Phase | Theme                                   |
