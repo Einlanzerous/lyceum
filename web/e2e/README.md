@@ -43,6 +43,3 @@ bun e2e/make-fixture.mjs /tmp/words.epub "words-$(date +%s)" words
 E2E_WORDS_BOOK_ID=$(curl -sF file=@/tmp/words.epub http://localhost:8099/upload | jq .id) \
   E2E_BOOK_ID=$ID bun run test:e2e --project=firefox
 ```
-
-`/home/magos/lyceum-fold-test/run.sh` builds the branch and serves it (with test
-books) on the LAN for trying on a device before deploy.
