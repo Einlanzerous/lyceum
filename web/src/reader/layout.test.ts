@@ -13,6 +13,7 @@ import {
   spreadCharsPerLine,
   resolveReaderLayout,
   spreadGapPx,
+  wideColumnWidthPx,
 } from './layout'
 
 const WEBVIEW_UA =
@@ -82,8 +83,11 @@ describe('unfolded layout preference (LYCM-152, LYCM-153)', () => {
   })
 
   it('Auto is the default and follows the 40ch rule', () => {
-    expect(resolveReaderLayout({ ...base, fontPct: 100 })).toBe('spread')
-    expect(resolveReaderLayout({ ...base, preference: 'auto', fontPct: 150 })).toBe('wide')
+    expect(resolveReaderLayout({ ...base, widthPx: 1088, fontPct: 100 })).toBe('spread')
+    expect(resolveReaderLayout({ ...base, widthPx: 1088, preference: 'auto', fontPct: 175 })).toBe(
+      'wide',
+    )
+    expect(resolveReaderLayout({ ...base, fontPct: 100 })).toBe('wide')
   })
 
   it('never applies folded or in a browser', () => {
@@ -108,7 +112,7 @@ describe('unfolded layout preference (LYCM-152, LYCM-153)', () => {
 
 describe('Auto threshold: each half fits 40ch', () => {
   it('flips exactly where a half drops under 40ch as the ladder steps up', () => {
-    const results = FONT_SIZES.map((pct) => [pct, autoPrefersSpread(690, pct)] as const)
+    const results = FONT_SIZES.map((pct) => [pct, autoPrefersSpread(1088, pct)] as const)
     // Monotonic: spread at small sizes, then single from some step on.
     const firstSingle = results.findIndex(([, spread]) => !spread)
     expect(firstSingle).toBeGreaterThan(0)
@@ -117,17 +121,47 @@ describe('Auto threshold: each half fits 40ch', () => {
     // The line each side of the flip straddles 40ch.
     const [lastSpread] = results[firstSingle - 1]!
     const [firstSinglePct] = results[firstSingle]!
-    expect(spreadCharsPerLine(690, lastSpread)).toBeGreaterThanOrEqual(SPREAD_MIN_CH)
-    expect(spreadCharsPerLine(690, firstSinglePct)).toBeLessThan(SPREAD_MIN_CH)
+    expect(spreadCharsPerLine(1088, lastSpread)).toBeGreaterThanOrEqual(SPREAD_MIN_CH)
+    expect(spreadCharsPerLine(1088, firstSinglePct)).toBeLessThan(SPREAD_MIN_CH)
   })
 
-  it('re-evaluates with the window: wider fits more, narrower fewer', () => {
-    expect(autoPrefersSpread(820, 130)).toBe(true)
-    expect(autoPrefersSpread(600, 120)).toBe(false)
+  it('at 100%: Spread on the real 1088px unfolded Fold, Single at 690px and 600px', () => {
+    expect(autoPrefersSpread(1088, 100)).toBe(true)
+    expect(spreadCharsPerLine(1088, 100)).toBeCloseTo(61, 0)
+    expect(autoPrefersSpread(690, 100)).toBe(false)
+    expect(autoPrefersSpread(600, 100)).toBe(false)
   })
 
-  it('agrees with the frame: its 274px column at 15px is ~48ch', () => {
-    expect(274 / (CH_EM * 15)).toBeGreaterThan(47)
-    expect(274 / (CH_EM * 15)).toBeLessThan(49)
+  it('at 1088px Spread holds up to 150% text and Single takes over at 175%', () => {
+    expect(autoPrefersSpread(1088, 150)).toBe(true)
+    expect(autoPrefersSpread(1088, 175)).toBe(false)
+  })
+
+  it('re-evaluates with the window and the text size', () => {
+    expect(autoPrefersSpread(690, 90)).toBe(true)
+    expect(autoPrefersSpread(690, 100)).toBe(false)
+    expect(autoPrefersSpread(820, 100)).toBe(true)
+    expect(autoPrefersSpread(820, 110)).toBe(false)
+  })
+
+  it('uses a character width measured on real text, not the mock caption', () => {
+    expect(CH_EM).toBe(0.5)
+    // A 458px half at 15px: the 57 characters a full line measured at 0.535em
+    // is within 10% of what 0.5em predicts.
+    expect(458 / (CH_EM * 15)).toBeGreaterThan(57 * 0.95)
+  })
+})
+
+describe('wideColumnWidthPx (LYCM-151)', () => {
+  it('is about 70% of the real 1088px unfolded Fold, wider than the 720px reader it replaces', () => {
+    expect(wideColumnWidthPx(1088)).toBe(762)
+    expect(wideColumnWidthPx(1088)).toBeGreaterThan(720)
+  })
+  it('is never narrower than the pre-LYCM-151 reader, down to 600px', () => {
+    for (const w of [600, 690, 759, 761, 820, 1088]) {
+      expect(wideColumnWidthPx(w)).toBeGreaterThanOrEqual(Math.min(720, w - 40))
+      expect(wideColumnWidthPx(w)).toBeLessThanOrEqual(w)
+    }
+    expect(wideColumnWidthPx(690)).toBe(650)
   })
 })
