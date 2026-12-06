@@ -20,8 +20,24 @@ import 'sort_controller.dart';
 /// scroll) instead of snapping back to the top.
 const String kShelfScrollKey = 'library-shelf';
 
-/// Width of the list pane (frame 37).
-const double kListPaneWidth = 298;
+/// Minimum widths of the two panes, and the list pane's share of the space
+/// right of the rail. Frame 37 is drawn on a ~720dp mock with a fixed 298dp
+/// list; a real unfolded Fold is ~1088dp, where that left the detail pane
+/// ballooning, so the split is by proportion instead (deliberate departure).
+const double kListPaneMinWidth = 298;
+const double kDetailPaneMinWidth = 300;
+const double kListPaneShare = 0.7;
+
+/// The list pane's width given [available] (the width right of the rail): 70%,
+/// but never under [kListPaneMinWidth], and leaving the detail pane its minimum
+/// where there is room for both. Where there is not (600dp-ish), the list
+/// minimum wins and the detail pane takes what is left.
+double listPaneWidth(double available) {
+  final byShare = available * kListPaneShare;
+  final leavingDetail = available - kDetailPaneMinWidth;
+  final w = byShare < leavingDetail ? byShare : leavingDetail;
+  return w < kListPaneMinWidth ? kListPaneMinWidth : w;
+}
 
 /// The unfolded library (frame 37): a narrow list pane and a detail pane
 /// filling the rest. Tapping a cover selects it; nothing is pushed.
@@ -32,19 +48,21 @@ class WideLibrary extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selected = resolveSelection(books, ref.watch(selectedBookIdProvider));
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: kListPaneWidth,
-          child: _ListPane(books: books, selectedId: selected?.id),
-        ),
-        Expanded(
-          child: selected == null
-              ? const _NothingSelected()
-              : BookDetailPane(book: selected),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: listPaneWidth(box.maxWidth),
+            child: _ListPane(books: books, selectedId: selected?.id),
+          ),
+          Expanded(
+            child: selected == null
+                ? const _NothingSelected()
+                : BookDetailPane(book: selected),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -117,14 +135,19 @@ class _ListPane extends ConsumerWidget {
 
 const double _padding = 18;
 
-/// Three columns, gaps 12 across and 14 down (frame 37), sized from the pane's
-/// own width rather than the window's.
+/// Gaps 12 across and 14 down (frame 37), sized from the pane's own width
+/// rather than the window's. Three columns in the narrow pane the frame draws;
+/// wider panes add columns to keep tiles near the folded phone grid's ~150dp
+/// rather than stretching three covers.
 SliverGridDelegateWithFixedCrossAxisCount listPaneGridDelegate(
   BuildContext context,
   double paneWidth,
 ) {
-  const cols = 3;
   const colGap = 12.0;
+  const targetTile = 150.0;
+  final fit = ((paneWidth - _padding * 2 + colGap) / (targetTile + colGap))
+      .round();
+  final cols = fit < 3 ? 3 : fit;
   const rowGap = 14.0;
   const coverAspect = 366 / 600;
   final tileW = (paneWidth - _padding * 2 - colGap * (cols - 1)) / cols;
