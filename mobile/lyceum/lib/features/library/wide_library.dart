@@ -19,22 +19,29 @@ import 'sort_controller.dart';
 /// scroll) instead of snapping back to the top.
 const String kShelfScrollKey = 'library-shelf';
 
-/// Minimum widths of the two panes, and the list pane's share of the space
-/// right of the rail. Frame 37 is drawn on a ~720dp mock with a fixed 298dp
-/// list; a real unfolded Fold is ~1088dp, where that left the detail pane
-/// ballooning, so the split is by proportion instead (deliberate departure).
+/// Pane sizing. Frame 37 is drawn on a ~720dp mock with a fixed 298dp list and
+/// three columns; a real unfolded Fold is ~1088dp. A fixed 298dp left the detail
+/// pane ballooning, and a 70% list (the previous call, superseded) left it
+/// cramped once it had real content. So the list is sized from its three
+/// columns (~[kListTileTarget]dp tiles plus gaps and padding, about 495dp) and
+/// the detail pane gets the rest, close to the frame's own proportions.
 const double kListPaneMinWidth = 298;
-const double kDetailPaneMinWidth = 300;
-const double kListPaneShare = 0.7;
+const double kDetailPaneMinWidth = 360;
+const double kListTileTarget = 145;
 
-/// The list pane's width given [available] (the width right of the rail): 70%,
-/// but never under [kListPaneMinWidth], and leaving the detail pane its minimum
-/// where there is room for both. Where there is not (600dp-ish), the list
-/// minimum wins and the detail pane takes what is left.
+/// Natural list width for three [kListTileTarget] tiles, 12dp gaps, 18dp padding.
+const double kListPaneIdealWidth = 3 * kListTileTarget + 2 * 12 + 2 * 18;
+
+/// The list pane's width given [available] (the width right of the rail): the
+/// three-column ideal, shrunk to leave the detail pane its minimum, but never
+/// under [kListPaneMinWidth]. At ~600-720dp that means the list keeps three
+/// (smaller) columns at its minimum and the detail pane takes what remains,
+/// which is under its minimum below ~660dp.
 double listPaneWidth(double available) {
-  final byShare = available * kListPaneShare;
   final leavingDetail = available - kDetailPaneMinWidth;
-  final w = byShare < leavingDetail ? byShare : leavingDetail;
+  final w = leavingDetail < kListPaneIdealWidth
+      ? leavingDetail
+      : kListPaneIdealWidth;
   return w < kListPaneMinWidth ? kListPaneMinWidth : w;
 }
 
@@ -126,19 +133,14 @@ class _ListPane extends ConsumerWidget {
 
 const double _padding = 18;
 
-/// Gaps 12 across and 14 down (frame 37), sized from the pane's own width
-/// rather than the window's. Three columns in the narrow pane the frame draws;
-/// wider panes add columns to keep tiles near the folded phone grid's ~150dp
-/// rather than stretching three covers.
+/// Exactly three columns, gaps 12 across and 14 down (frame 37), sized from
+/// the pane's own width rather than the window's.
 SliverGridDelegateWithFixedCrossAxisCount listPaneGridDelegate(
   BuildContext context,
   double paneWidth,
 ) {
   const colGap = 12.0;
-  const targetTile = 150.0;
-  final fit = ((paneWidth - _padding * 2 + colGap) / (targetTile + colGap))
-      .round();
-  final cols = fit < 3 ? 3 : fit;
+  const cols = 3;
   const rowGap = 14.0;
   const coverAspect = 366 / 600;
   final tileW = (paneWidth - _padding * 2 - colGap * (cols - 1)) / cols;
