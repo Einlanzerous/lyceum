@@ -10,6 +10,7 @@
 import { onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import ePub, { type Book, type Rendition } from 'epubjs'
 import type { Contents, Location } from 'epubjs'
+import { EpubCFI } from 'epubjs'
 import type { NavItem } from 'epubjs'
 import { apiFetch } from '@/api/http'
 import { clampProgress } from '@/api/progress'
@@ -18,6 +19,7 @@ import { FONT_SIZE_DEFAULT, readerCss, stepFontSize } from './theme'
 import { useReadingFont } from './readingFont'
 import { useLineSpacing } from './lineSpacing'
 import { resolveFontFamily } from './font'
+import { createAnchorTracker } from './anchor'
 
 /** Position information emitted on every relocate, for syncing. */
 export interface RelocateInfo {
@@ -108,6 +110,8 @@ export function useReader(
   const book = shallowRef<Book | null>(null)
   const rendition = shallowRef<Rendition | null>(null)
   let lastPosition: RelocateInfo | null = null
+  // Which relocations are the reader's own and which are a re-layout (LYCM-154).
+  const anchors = createAnchorTracker()
 
   // Theme, size, spacing and typeface all ride in one stylesheet we own and
   // rewrite in place, rather than epub.js's themes API. Its overrides land as
@@ -174,6 +178,11 @@ export function useReader(
   function onRelocated(loc: Location): void {
     atStart.value = loc.atStart
     atEnd.value = loc.atEnd
+    // A re-layout (fold, unfold, Spread/Single, text size) lands on the page
+    // that merely contains the anchor, which starts earlier. Reading it back as
+    // the position would walk the book backwards a little on every reflow, so
+    // only the reader's own movement updates or saves the position.
+    if (!anchors.relocated(loc.start.cfi)) return
     const pct = loc.start.percentage
     if (typeof pct === 'number' && pct > 0) progress.value = clampProgress(pct)
     cfi.value = loc.start.cfi
@@ -253,8 +262,8 @@ export function useReader(
             const dx = (e.changedTouches[0]?.clientX ?? 0) - sx
             const dy = (e.changedTouches[0]?.clientY ?? 0) - sy
             if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
-              if (dx < 0) void r.next()
-              else void r.prev()
+              if (dx < 0) next()
+              else prev()
             }
           },
           { passive: true },
@@ -263,6 +272,14 @@ export function useReader(
 
       r.on('relocated', onRelocated)
       r.on('keyup', onKeyup)
+      // epub.js redisplays `location.start.cfi` after a resize, which is the
+      // page start, not the position. Point it at the anchor instead so the
+      // first visible word stays on screen however often the window changes.
+      r.on('resized', () => {
+        const at = anchors.anchor
+        const loc = r.location as unknown as { start?: { cfi: string } } | undefined
+        if (at && loc?.start) loc.start.cfi = at
+      })
 
       // Metadata + TOC for the chrome (best-effort, non-fatal).
       b.loaded.metadata
@@ -279,6 +296,8 @@ export function useReader(
         .catch(() => {})
 
       const startCfi = options.initialCfi ? await options.initialCfi() : null
+      // Opening a big book can take a while; its first relocation is not a reflow.
+      anchors.userNavigating(60_000)
       await r.display(startCfi ?? undefined)
       loading.value = false
 
@@ -317,25 +336,69 @@ export function useReader(
       { settings?: { gap?: number } } | undefined
     if (manager?.settings) manager.settings.gap = gap
     r.spread(wantSpread ? 'always' : 'none', 1)
-    const at = cfi.value
-    void r.display(at || undefined)
+    // The rendered section keeps the columns it was laid out with; drop it so
+    // the redisplay below rebuilds it under the new layout (what epub.js's own
+    // resize does before it redisplays).
+    r.clear()
+    redisplayAnchor()
+  }
+
+  let settleToken = 0
+
+  /** Is the CFI inside the span the reader is currently showing? */
+  function anchorOnScreen(at: string): boolean {
+    const r = rendition.value
+    if (!r) return true
+    try {
+      const shown = r.currentLocation() as unknown as
+        { start?: { cfi: string }; end?: { cfi: string } } | undefined
+      if (!shown?.start || !shown.end) return false
+      const cfiMath = new EpubCFI()
+      return cfiMath.compare(at, shown.start.cfi) >= 0 && cfiMath.compare(at, shown.end.cfi) <= 0
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * After a re-layout, put the anchored position back on screen. epub.js lays a
+   * section out asynchronously (styles, fonts, its own resize observers), and a
+   * display issued before that settles lands on the old geometry, so look again
+   * until the anchor really is in view; the latest request wins.
+   */
+  function redisplayAnchor(): void {
+    const token = ++settleToken
+    const attempt = async (n: number): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, n === 0 ? 150 : 250))
+      const r = rendition.value
+      const at = anchors.anchor
+      if (!r || !at || token !== settleToken) return
+      await r.display(at)
+      if (token === settleToken && n < 6 && !anchorOnScreen(at)) await attempt(n + 1)
+    }
+    void attempt(0)
   }
 
   function next(): void {
+    anchors.userNavigating()
     void rendition.value?.next()
   }
   function prev(): void {
+    anchors.userNavigating()
     void rendition.value?.prev()
   }
   function increaseFont(): void {
     fontSize.value = stepFontSize(fontSize.value, 1)
     applyStyles()
+    redisplayAnchor()
   }
   function decreaseFont(): void {
     fontSize.value = stepFontSize(fontSize.value, -1)
     applyStyles()
+    redisplayAnchor()
   }
   function goTo(href: string): void {
+    anchors.userNavigating()
     void rendition.value?.display(href)
   }
   function currentPosition(): RelocateInfo | null {
@@ -356,7 +419,10 @@ export function useReader(
 
   // Re-style the rendered sections whenever a reading preference changes — the
   // app theme, or the typeface / line spacing chosen here or in Settings.
-  watch([theme, font, lineSpacing, () => options.baseFontPx?.value], applyStyles)
+  watch([theme, font, lineSpacing, () => options.baseFontPx?.value], () => {
+    applyStyles()
+    redisplayAnchor()
+  })
   watch([() => options.spread?.value, () => options.spreadGap?.value], applyLayout)
 
   onMounted(() => void load())

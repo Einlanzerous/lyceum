@@ -250,3 +250,116 @@ test.describe('layout setting', () => {
     }
   })
 })
+
+// LYCM-154: fold / unfold and layout switches keep the first visible word on
+// screen and never move the saved position. Needs the 'words' fixture (every
+// word unique): `bun e2e/make-fixture.mjs out.epub <tag> words`, id in
+// E2E_WORDS_BOOK_ID.
+test.describe('fold anchoring', () => {
+  const WORDS_ID = process.env.E2E_WORDS_BOOK_ID
+  test.skip(!WORDS_ID, 'set E2E_WORDS_BOOK_ID to a book made with the words fixture')
+
+  /** The unique words on screen, in reading order (the page the reader shows). */
+  const visibleWords = (page: Page): Promise<string[]> =>
+    page
+      .frameLocator('.reader__surface iframe')
+      .locator('body')
+      .evaluate((body) => {
+        const doc = body.ownerDocument
+        const win = doc.defaultView!
+        const holder = win.frameElement!.closest('.epub-container') as HTMLElement
+        const left = holder.scrollLeft
+        const right = left + holder.clientWidth
+        const out: string[] = []
+        const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const text = n.textContent ?? ''
+          for (const m of text.matchAll(/wd\d{5}/g)) {
+            const r = doc.createRange()
+            r.setStart(n, m.index!)
+            r.setEnd(n, m.index! + m[0].length)
+            for (const b of Array.from(r.getClientRects())) {
+              if (
+                b.left >= left - 1 &&
+                b.right <= right + 1 &&
+                b.top >= 0 &&
+                b.bottom <= win.innerHeight
+              ) {
+                out.push(m[0])
+                break
+              }
+            }
+          }
+        }
+        return out
+      })
+
+  for (const startLayout of ['single', 'spread'] as const) {
+    test(`ten fold/unfold cycles from ${startLayout}: no drift, first word stays, nothing saved`, async ({
+      browser,
+    }) => {
+      const ctx = await browser.newContext({
+        baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
+        userAgent: WEBVIEW_UA,
+        viewport: { width: 690, height: 829 },
+        deviceScaleFactor: 2.625,
+        hasTouch: true,
+      })
+      await ctx.addInitScript((v) => {
+        if (!localStorage.getItem('lyceum.unfoldedLayout'))
+          localStorage.setItem('lyceum.unfoldedLayout', v)
+      }, startLayout)
+      const page = await ctx.newPage()
+      const saved: string[] = []
+      page.on('request', (r) => {
+        if (r.method() === 'PUT' && r.url().includes('/sync'))
+          saved.push(JSON.parse(r.postData()!).cfi)
+      })
+      await page.goto(`/reader/${WORDS_ID}`)
+      await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
+      const reader = page.locator('.reader')
+      const cfi = () => reader.getAttribute('data-cfi')
+      await expect.poll(cfi).not.toBe('')
+
+      // Read a way into the book by turning pages.
+      for (let i = 0; i < 6; i++) {
+        const before = await cfi()
+        await page.touchscreen.tap(startLayout === 'spread' ? 600 : 650, 400)
+        await expect.poll(cfi, { timeout: 20_000 }).not.toBe(before)
+      }
+      await page.waitForTimeout(1500) // let the debounced save go out
+      const anchorCfi = await cfi()
+      const words = await visibleWords(page)
+      expect(words.length).toBeGreaterThan(10)
+      const firstWord = words[0]!
+      const savedBefore = saved.length
+
+      for (let i = 0; i < 10; i++) {
+        await page.setViewportSize({ width: 344, height: 882 })
+        await page.waitForTimeout(900)
+        expect(await visibleWords(page), `folded, cycle ${i}`).toContain(firstWord)
+        await page.setViewportSize({ width: 690, height: 829 })
+        await page.waitForTimeout(900)
+        expect(await visibleWords(page), `unfolded, cycle ${i}`).toContain(firstWord)
+        expect(await cfi(), `cycle ${i}`).toBe(anchorCfi)
+      }
+      await page.waitForTimeout(1500)
+      // A reflow alone writes nothing.
+      expect(saved.length).toBe(savedBefore)
+      // Switching Spread / Single moves nothing either.
+      await page.touchscreen.tap(345, 20)
+      await page.locator('.circle--aa').click()
+      const group = page.getByRole('group', { name: 'Layout when unfolded' })
+      for (const name of ['Single', 'Spread', 'Single', 'Spread']) {
+        await group.getByRole('button', { name }).click()
+        // epub.js settles asynchronously after a re-layout; poll rather than sleep.
+        await expect
+          .poll(() => visibleWords(page), { message: `switch to ${name}`, timeout: 10_000 })
+          .toContain(firstWord)
+      }
+      await page.waitForTimeout(1500)
+      expect(await cfi()).toBe(anchorCfi)
+      expect(saved.length).toBe(savedBefore)
+    })
+  }
+})
