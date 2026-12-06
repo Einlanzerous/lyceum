@@ -117,7 +117,7 @@ void main() {
       tester,
     ) async {
       final long = List.filled(
-        60,
+        150,
         'A very long sentence about halls.',
       ).join(' ');
       await pumpLibrary(
