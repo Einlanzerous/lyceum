@@ -9,6 +9,7 @@ import '../review/review_controller.dart';
 import 'book_card.dart';
 import 'book_selection.dart';
 import 'library_controller.dart';
+import 'library_filter.dart';
 import 'library_screen.dart' show openLibrarySearch;
 import 'series_tile.dart';
 import 'shelf.dart';
@@ -57,49 +58,57 @@ class _ListPane extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final sort = ref.watch(sortControllerProvider);
     final pinId = pinnedBookId(books);
-    final items = buildShelf(books, sort, pinBookId: pinId);
+    final filter = ref.watch(libraryFilterProvider);
+    final shown = filterBooks(books, filter);
+    final items = buildShelf(shown, sort, pinBookId: pinId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ListHeader(books: books),
+        _FilterChips(filter: filter),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => RefreshIndicator(
-              color: context.lyc.brass,
-              onRefresh: () =>
-                  ref.read(libraryControllerProvider.notifier).refresh(),
-              child: CustomScrollView(
-                key: const PageStorageKey<String>(kShelfScrollKey),
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      _padding,
-                      0,
-                      _padding,
-                      32,
-                    ),
-                    sliver: SliverGrid(
-                      gridDelegate: listPaneGridDelegate(context, box.maxWidth),
-                      delegate: SliverChildBuilderDelegate((context, i) {
-                        return switch (items[i]) {
-                          BookItem(:final book) => BookCard(
-                            book: book,
-                            compact: true,
-                            selected: book.id == selectedId,
+          child: shown.isEmpty
+              ? _NoMatches(filter: filter)
+              : LayoutBuilder(
+                  builder: (context, box) => RefreshIndicator(
+                    color: context.lyc.brass,
+                    onRefresh: () =>
+                        ref.read(libraryControllerProvider.notifier).refresh(),
+                    child: CustomScrollView(
+                      key: const PageStorageKey<String>(kShelfScrollKey),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            _padding,
+                            0,
+                            _padding,
+                            32,
                           ),
-                          SeriesItem(:final series) => SeriesTile(
-                            series: series,
-                            compact: true,
+                          sliver: SliverGrid(
+                            gridDelegate: listPaneGridDelegate(
+                              context,
+                              box.maxWidth,
+                            ),
+                            delegate: SliverChildBuilderDelegate((context, i) {
+                              return switch (items[i]) {
+                                BookItem(:final book) => BookCard(
+                                  book: book,
+                                  compact: true,
+                                  selected: book.id == selectedId,
+                                ),
+                                SeriesItem(:final series) => SeriesTile(
+                                  series: series,
+                                  compact: true,
+                                ),
+                              };
+                            }, childCount: items.length),
                           ),
-                        };
-                      }, childCount: items.length),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
+                ),
         ),
       ],
     );
@@ -129,6 +138,99 @@ SliverGridDelegateWithFixedCrossAxisCount listPaneGridDelegate(
     mainAxisSpacing: rowGap,
     childAspectRatio: tileW / (tileW / coverAspect + footer),
   );
+}
+
+/// All / Reading / Unread (frame 37): the selected chip is filled, the others
+/// outlined. Filters the list pane only; search still looks at the whole shelf.
+class _FilterChips extends ConsumerWidget {
+  const _FilterChips({required this.filter});
+  final LibraryFilter filter;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lyc = context.lyc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_padding, 0, _padding, 14),
+      child: Row(
+        children: [
+          for (final f in LibraryFilter.values) ...[
+            Semantics(
+              button: true,
+              selected: f == filter,
+              child: GestureDetector(
+                onTap: () => ref.read(libraryFilterProvider.notifier).set(f),
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(LycRadii.pill),
+                    color: f == filter ? lyc.text.withValues(alpha: 0.1) : null,
+                    border: f == filter
+                        ? null
+                        : Border.all(color: lyc.borderStrong),
+                  ),
+                  child: Text(
+                    f.label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: f == filter
+                          ? FontWeight.w700
+                          : FontWeight.w600,
+                      color: f == filter ? lyc.text : lyc.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (f != LibraryFilter.values.last) const SizedBox(width: 6),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A chip that matches nothing: say so, and offer the way back.
+class _NoMatches extends ConsumerWidget {
+  const _NoMatches({required this.filter});
+  final LibraryFilter filter;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lyc = context.lyc;
+    final what = filter == LibraryFilter.reading
+        ? 'No books in progress'
+        : 'No unread books';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(_padding),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              what,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: lyc.text,
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => ref
+                  .read(libraryFilterProvider.notifier)
+                  .set(LibraryFilter.all),
+              child: Text('Show all', style: TextStyle(color: lyc.brass)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// "Library" and the actions the phone top bar and header carry (sort, search,

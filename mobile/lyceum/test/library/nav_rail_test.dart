@@ -48,7 +48,10 @@ void main() {
       findsOneWidget,
     );
     // Reading and Incoming have no screen: not shipped as dead destinations.
-    expect(find.text('Reading'), findsNothing);
+    expect(
+      find.descendant(of: rail, matching: find.text('Reading')),
+      findsNothing,
+    );
     expect(find.text('Incoming'), findsNothing);
     // The wordmark moves out of the top bar; the avatar lives in the rail.
     expect(find.text('LYCEUM'), findsNothing);
