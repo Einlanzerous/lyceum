@@ -32,6 +32,38 @@ async function open(
   return page
 }
 
+/**
+ * Text rects on screen that intersect a header control (back, title block, Aa,
+ * contents). Empty means the chrome sits clear of the text. The rects come from
+ * the section's own text ranges, mapped out of the iframe.
+ */
+const textUnderHeader = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const frame = document.querySelector('.reader__surface iframe') as HTMLIFrameElement
+    const off = frame.getBoundingClientRect()
+    const doc = frame.contentDocument!
+    const range = doc.createRange()
+    range.selectNodeContents(doc.body)
+    const vw = window.innerWidth
+    const texts = [...range.getClientRects()]
+      .map((r) => ({
+        l: r.left + off.left,
+        t: r.top + off.top,
+        r: r.right + off.left,
+        b: r.bottom + off.top,
+      }))
+      .filter((r) => r.r > 0 && r.l < vw && r.b > 0 && r.r > r.l && r.b > r.t)
+    const controls = [...document.querySelectorAll('.rbar button, .rbar__center')]
+      .map((e) => ({ name: e.className || e.tagName, rect: e.getBoundingClientRect() }))
+      .filter((c) => c.rect.width > 0 && c.rect.height > 0)
+    const hits: string[] = []
+    for (const c of controls)
+      for (const t of texts)
+        if (t.l < c.rect.right && t.r > c.rect.left && t.t < c.rect.bottom && t.b > c.rect.top)
+          hits.push(`${c.name} x text@${Math.round(t.l)},${Math.round(t.t)}`)
+    return hits
+  })
+
 const iframeBodyFontPx = (page: Page): Promise<number> =>
   page
     .frameLocator('.reader__surface iframe')
@@ -57,6 +89,9 @@ for (const width of [600, 690, 759, 761, 820, 1088]) {
     expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(1)
     await expect(page.locator('.circle--aa')).toHaveText('Aa')
     expect(await noHorizontalOverflow(page)).toBe(true)
+    // Chrome is showing here: no header control may sit on a line of text.
+    await expect(page.locator('.reader')).not.toHaveClass(/reader--chromeless/)
+    expect(await textUnderHeader(page)).toEqual([])
     if (width === 690 || width === 1088) {
       await page.screenshot({ path: info.outputPath(`unfolded-wide-${width}.png`) })
       await page.locator('.circle--aa').click()
