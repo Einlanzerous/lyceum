@@ -8,6 +8,7 @@
 // involved: an unfolded Fold is ~690 CSS px wide once the rail is gone, which
 // sits below 760 yet is not a phone.
 
+import { useLayoutPreference } from './layoutPreference'
 import { onBeforeUnmount, onMounted, ref, computed, type ComputedRef, type Ref } from 'vue'
 
 /** The width, in CSS px (dp in a WebView), from which the app is "unfolded". */
@@ -25,7 +26,23 @@ export const UNFOLDED_BASE_FONT_PX = 18
  */
 export const WIDE_MEASURE_PX = 540
 
-export type ReaderLayout = 'standard' | 'wide'
+export type ReaderLayout = 'standard' | 'wide' | 'spread'
+
+/** What the reader does when unfolded. 'auto' arrives with LYCM-153. */
+export type UnfoldedPreference = 'single' | 'spread'
+
+/** Base type size, in px, for the 100% step in the two-page spread (frame 36a). */
+export const SPREAD_BASE_FONT_PX = 15
+
+/**
+ * The gutter between the two pages, in px (frame 36a: ~42px outside, ~88px at
+ * the crease). epub.js insets the outer edges by half of it. It tops out at the
+ * drawn 86px and shrinks on narrower windows so a real 690dp Fold keeps the
+ * ~40ch a half the design intends.
+ */
+export function spreadGapPx(widthPx: number): number {
+  return Math.max(0, Math.min(86, Math.round(widthPx * 0.105)))
+}
 
 /** True for the Android System WebView (`; wv)` in its user agent). */
 export function isAndroidWebView(userAgent: string): boolean {
@@ -35,11 +52,14 @@ export function isAndroidWebView(userAgent: string): boolean {
 export function resolveReaderLayout(input: {
   androidWebView: boolean
   widthPx: number
+  preference?: UnfoldedPreference
 }): ReaderLayout {
-  return input.androidWebView && input.widthPx >= UNFOLDED_MIN_WIDTH ? 'wide' : 'standard'
+  if (!input.androidWebView || input.widthPx < UNFOLDED_MIN_WIDTH) return 'standard'
+  return input.preference === 'spread' ? 'spread' : 'wide'
 }
 
 export function baseFontPxFor(layout: ReaderLayout): number {
+  if (layout === 'spread') return SPREAD_BASE_FONT_PX
   return layout === 'wide' ? UNFOLDED_BASE_FONT_PX : BASE_FONT_PX
 }
 
@@ -60,6 +80,9 @@ export function useReaderLayout(): {
     window.addEventListener('resize', onResize)
   })
   onBeforeUnmount(() => window.removeEventListener('resize', onResize))
-  const layout = computed(() => resolveReaderLayout({ androidWebView, widthPx: widthPx.value }))
+  const { preference } = useLayoutPreference()
+  const layout = computed(() =>
+    resolveReaderLayout({ androidWebView, widthPx: widthPx.value, preference: preference.value }),
+  )
   return { layout, widthPx }
 }

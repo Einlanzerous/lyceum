@@ -11,16 +11,17 @@ const WEBVIEW_UA =
 
 async function open(
   browser: Browser,
-  opts: { ua?: string; width: number; height: number },
+  opts: { ua?: string; width: number; height: number; query?: string },
 ): Promise<Page> {
   const ctx = await browser.newContext({
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
     userAgent: opts.ua,
     viewport: { width: opts.width, height: opts.height },
     deviceScaleFactor: 2.625,
+    hasTouch: !!opts.ua,
   })
   const page = await ctx.newPage()
-  await page.goto(`/reader/${BOOK_ID}`)
+  await page.goto(`/reader/${BOOK_ID}${opts.query ?? ''}`)
   await expect(page.locator('.reader__surface iframe')).toBeVisible({ timeout: 20_000 })
   await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
   await expect.poll(() => page.locator('.reader').getAttribute('data-cfi')).not.toBe('')
@@ -84,4 +85,97 @@ test('a desktop browser is unchanged, however wide', async ({ browser }) => {
     expect(await iframeBodyFontPx(page)).toBe(16)
     await page.context().close()
   }
+})
+
+// LYCM-152, frame 36a. Spread is switched on with ?layout=spread until the
+// layout setting (LYCM-153) exists.
+test.describe('two-page spread', () => {
+  test('lays out two pages with nothing across the crease; halves turn one spread', async ({
+    browser,
+  }, info) => {
+    const page = await open(browser, {
+      ua: WEBVIEW_UA,
+      width: 690,
+      height: 829,
+      query: '?layout=spread',
+    })
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
+    expect(await iframeBodyFontPx(page)).toBe(15)
+    await expect(page.locator('.spread__head--l')).toBeVisible()
+    await expect(page.locator('.spread__num--r')).toBeVisible()
+    await expect(page.locator('.spread__line')).toBeVisible()
+    // The chrome starts hidden, as drawn.
+    await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
+
+    const frame = page.frameLocator('.reader__surface iframe')
+    // Every text line in view sits wholly on one side of the crease.
+    const crossings = await frame.locator('body').evaluate((body, gap) => {
+      const doc = body.ownerDocument
+      const view = doc.defaultView!
+      const centre = view.innerWidth / 2
+      let bad = 0
+      const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const range = doc.createRange()
+        range.selectNodeContents(n)
+        for (const r of Array.from(range.getClientRects())) {
+          if (r.right < 0 || r.left > view.innerWidth) continue // not on this spread
+          if (r.left < centre - gap / 2 + 1 && r.right > centre - gap / 2 + 1) bad++
+          if (r.left < centre + gap / 2 - 1 && r.right > centre + gap / 2 + 1) bad++
+        }
+      }
+      return bad
+    }, 72)
+    expect(crossings).toBe(0)
+    await expect(page.locator('.spread__num--l')).toHaveText(/\d+/, { timeout: 20_000 })
+    await page.waitForTimeout(500) // the 'resumed' pill fades out later; settle first
+    await page.screenshot({ path: info.outputPath('spread.png') })
+
+    const reader = page.locator('.reader')
+    const first = await reader.getAttribute('data-cfi')
+    const rect = (await page.locator('.reader__surface').boundingBox())!
+    // Right half -> next spread.
+    await page.touchscreen.tap(rect.x + rect.width * 0.8, 400)
+    await expect.poll(() => reader.getAttribute('data-cfi'), { timeout: 20_000 }).not.toBe(first)
+    // Left half -> back to where we were.
+    await page.touchscreen.tap(rect.x + rect.width * 0.2, 400)
+    await expect.poll(() => reader.getAttribute('data-cfi'), { timeout: 20_000 }).toBe(first)
+  })
+
+  test('the top edge brings the chrome back (and Aa and back are reachable)', async ({
+    browser,
+  }, info) => {
+    const page = await open(browser, {
+      ua: WEBVIEW_UA,
+      width: 690,
+      height: 829,
+      query: '?layout=spread',
+    })
+    await page.touchscreen.tap(345, 20)
+    await expect(page.locator('.reader')).not.toHaveClass(/reader--chromeless/)
+    await expect(page.locator('.circle--aa')).toBeVisible()
+    await page.waitForTimeout(500) // chrome fade
+    await page.screenshot({ path: info.outputPath('spread-chrome.png') })
+    await page.touchscreen.tap(345, 20)
+    await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
+  })
+
+  test('single is unchanged and the folded screen never spreads', async ({ browser }) => {
+    const single = await open(browser, {
+      ua: WEBVIEW_UA,
+      width: 690,
+      height: 829,
+      query: '?layout=single',
+    })
+    await expect(single.locator('.reader')).toHaveAttribute('data-layout', 'wide')
+    const folded = await open(browser, {
+      ua: WEBVIEW_UA,
+      width: 344,
+      height: 882,
+      query: '?layout=spread',
+    })
+    await expect(folded.locator('.reader')).toHaveAttribute('data-layout', 'standard')
+    const desktop = await open(browser, { width: 1280, height: 800, query: '?layout=spread' })
+    await expect(desktop.locator('.reader')).toHaveAttribute('data-layout', 'standard')
+  })
 })

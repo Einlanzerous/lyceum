@@ -35,9 +35,9 @@ test('opens a book and advances pages', async ({ page }) => {
   const firstCfi = await reader.getAttribute('data-cfi')
 
   await page.locator('.snav--next').click()
-  await expect.poll(async () => reader.getAttribute('data-cfi'), { timeout: 20_000 }).not.toBe(
-    firstCfi,
-  )
+  await expect
+    .poll(async () => reader.getAttribute('data-cfi'), { timeout: 20_000 })
+    .not.toBe(firstCfi)
 
   // And prev returns toward the start.
   const advancedCfi = await reader.getAttribute('data-cfi')

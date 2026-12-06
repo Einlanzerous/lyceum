@@ -5,7 +5,9 @@ import {
   UNFOLDED_MIN_WIDTH,
   baseFontPxFor,
   isAndroidWebView,
+  SPREAD_BASE_FONT_PX,
   resolveReaderLayout,
+  spreadGapPx,
 } from './layout'
 
 const WEBVIEW_UA =
@@ -47,5 +49,30 @@ describe('baseFontPxFor', () => {
     expect(baseFontPxFor('wide')).toBe(UNFOLDED_BASE_FONT_PX)
     expect(baseFontPxFor('standard')).toBe(BASE_FONT_PX)
     expect(UNFOLDED_BASE_FONT_PX).toBe(18)
+  })
+})
+
+describe('spread layout (LYCM-152)', () => {
+  it('is chosen only when unfolded in the app and spread is asked for', () => {
+    const base = { androidWebView: true, widthPx: 690 }
+    expect(resolveReaderLayout({ ...base, preference: 'spread' })).toBe('spread')
+    expect(resolveReaderLayout({ ...base, preference: 'single' })).toBe('wide')
+    expect(resolveReaderLayout({ ...base })).toBe('wide')
+    expect(resolveReaderLayout({ ...base, widthPx: 344, preference: 'spread' })).toBe('standard')
+    expect(
+      resolveReaderLayout({ androidWebView: false, widthPx: 1280, preference: 'spread' }),
+    ).toBe('standard')
+  })
+
+  it('sets type at 15px as drawn', () => {
+    expect(baseFontPxFor('spread')).toBe(SPREAD_BASE_FONT_PX)
+    expect(SPREAD_BASE_FONT_PX).toBe(15)
+  })
+
+  it('shrinks the gutter on narrow windows and caps it at the drawn 86px', () => {
+    expect(spreadGapPx(690)).toBe(72)
+    expect(spreadGapPx(820)).toBe(86)
+    expect(spreadGapPx(1400)).toBe(86)
+    expect(spreadGapPx(600)).toBe(63)
   })
 })

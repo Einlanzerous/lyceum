@@ -37,6 +37,10 @@ export interface UseReaderOptions {
   onRelocate?: (info: RelocateInfo) => void
   /** The px size the 100% step of the size ladder stands for (default 16). */
   baseFontPx?: Ref<number>
+  /** Two pages side by side (LYCM-152). */
+  spread?: Ref<boolean>
+  /** The gutter between the pages, in px, while spread. */
+  spreadGap?: Ref<number>
 }
 
 export interface ReaderControls {
@@ -209,9 +213,14 @@ export function useReader(
         width: '100%',
         height: '100%',
         flow: 'paginated',
-        // Single column — the host element is constrained to a centered reading
-        // measure, so we never want epub.js's two-up spread.
-        spread: 'none',
+        // Single column unless the unfolded Fold asks for a spread (LYCM-152).
+        // epub.js ignores 'always' below minSpreadWidth (800 by default), so
+        // lower it: the Fold unfolds to ~690 CSS px. The gap becomes the
+        // gutter, and the body padding it implies (half each side) the outer
+        // margins; no line can cross a column boundary, so none crosses the crease.
+        spread: options.spread?.value ? 'always' : 'none',
+        minSpreadWidth: 1,
+        ...(options.spread?.value ? { gap: options.spreadGap?.value } : {}),
         allowScriptedContent: false,
       })
       rendition.value = r
@@ -293,6 +302,23 @@ export function useReader(
     }
   }
 
+  /** Re-lay-out after the spread flag or gutter changes, staying on the same place. */
+  function applyLayout(): void {
+    const r = rendition.value
+    if (!r) return
+    const wantSpread = !!options.spread?.value
+    const gap = wantSpread ? options.spreadGap?.value : undefined
+    // The manager reads its own copy of the settings object; set both.
+    const settings = r.settings as unknown as { gap?: number }
+    settings.gap = gap
+    const manager = (r as unknown as { manager?: unknown }).manager as
+      { settings?: { gap?: number } } | undefined
+    if (manager?.settings) manager.settings.gap = gap
+    r.spread(wantSpread ? 'always' : 'none', 1)
+    const at = cfi.value
+    void r.display(at || undefined)
+  }
+
   function next(): void {
     void rendition.value?.next()
   }
@@ -329,6 +355,7 @@ export function useReader(
   // Re-style the rendered sections whenever a reading preference changes — the
   // app theme, or the typeface / line spacing chosen here or in Settings.
   watch([theme, font, lineSpacing, () => options.baseFontPx?.value], applyStyles)
+  watch([() => options.spread?.value, () => options.spreadGap?.value], applyLayout)
 
   onMounted(() => void load())
 
