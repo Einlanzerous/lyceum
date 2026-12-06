@@ -735,7 +735,7 @@ onBeforeUnmount(() => {
 /* Two-page spread (LYCM-152, frame 36a): the surface is the whole window, and
    epub.js lays the two columns out inside it with the gutter at the crease. */
 .reader--spread .reader__surface {
-  top: 52px;
+  top: calc(var(--rbar-h) + 14px);
   bottom: 40px;
   left: 0;
   transform: none;

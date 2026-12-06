@@ -57,6 +57,10 @@ const textUnderHeader = (page: Page): Promise<string[]> =>
       .map((e) => ({ name: e.className || e.tagName, rect: e.getBoundingClientRect() }))
       .filter((c) => c.rect.width > 0 && c.rect.height > 0)
     const hits: string[] = []
+    const band = document.querySelector('.rbar')!.getBoundingClientRect().bottom
+    const surfaceTop = document.querySelector('.reader__surface')!.getBoundingClientRect().top
+    if (surfaceTop < band)
+      hits.push(`surface starts at ${surfaceTop}, inside the header band (${band})`)
     for (const c of controls)
       for (const t of texts)
         if (t.l < c.rect.right && t.r > c.rect.left && t.t < c.rect.bottom && t.b > c.rect.top)
@@ -192,6 +196,39 @@ test.describe('two-page spread', () => {
     })
   }
 
+  for (const [width, height] of [
+    [690, 829],
+    [1088, 821],
+  ] as const) {
+    test(`${width}px: chrome clears the text, and toggling it does not move the page`, async ({
+      browser,
+    }) => {
+      const page = await open(browser, { ua: WEBVIEW_UA, width, height, query: '?layout=spread' })
+      await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
+      const firstLine = () =>
+        page
+          .frameLocator('.reader__surface iframe')
+          .locator('body')
+          .evaluate((body) => {
+            const doc = body.ownerDocument
+            const r = doc.createRange()
+            r.selectNodeContents(body)
+            const rects = [...r.getClientRects()].filter(
+              (x) => x.left >= 0 && x.left < doc.defaultView!.innerWidth,
+            )
+            return Math.round(Math.min(...rects.map((x) => x.top)))
+          })
+      const cfi = await page.locator('.reader').getAttribute('data-cfi')
+      const before = await firstLine()
+      await page.touchscreen.tap(width / 2, 20)
+      await expect(page.locator('.reader')).not.toHaveClass(/reader--chromeless/)
+      await page.waitForTimeout(500)
+      expect(await textUnderHeader(page)).toEqual([])
+      expect(await firstLine()).toBe(before)
+      expect(await page.locator('.reader').getAttribute('data-cfi')).toBe(cfi)
+    })
+  }
+
   test('the top edge brings the chrome back (and Aa and back are reachable)', async ({
     browser,
   }, info) => {
@@ -206,6 +243,7 @@ test.describe('two-page spread', () => {
     await expect(page.locator('.circle--aa')).toBeVisible()
     await page.waitForTimeout(500) // chrome fade
     await page.screenshot({ path: info.outputPath('spread-chrome.png') })
+    expect(await textUnderHeader(page)).toEqual([])
     await page.touchscreen.tap(345, 20)
     await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
   })
