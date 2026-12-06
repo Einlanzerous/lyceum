@@ -13,7 +13,7 @@ import { READING_FONTS, resolveFontFamily } from '@/reader/font'
 import { FONT_SIZE_DEFAULT, LINE_SPACINGS } from '@/reader/theme'
 import { useLayoutPreference } from '@/reader/layoutPreference'
 import type { UnfoldedPreference } from '@/reader/layout'
-import { WIDE_MEASURE_PX, baseFontPxFor, spreadGapPx, useReaderLayout } from '@/reader/layout'
+import { baseFontPxFor, spreadGapPx, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
     :style="
       wide
         ? {
-            '--measure': `${(WIDE_MEASURE_PX * reader.fontSize.value) / 100}px`,
+            '--wide-col': `${wideColumnWidthPx(widthPx)}px`,
             '--gutter': `${spreadGap}px`,
           }
         : undefined
@@ -802,7 +802,7 @@ onBeforeUnmount(() => {
 .reader--wide .reader__surface {
   top: 64px;
   bottom: 64px;
-  width: min(var(--measure, 540px), calc(100% - 80px));
+  width: var(--wide-col, 70%);
 }
 
 /* Two-page spread (LYCM-152, frame 36a): the surface is the whole window, and
