@@ -73,7 +73,7 @@ void main() {
 
   group('detail pane', () {
     libraryTest('shows year and description as drawn', (tester) async {
-      await pumpLibrary(tester, size: foldSize);
+      await pumpLibrary(tester, size: const Size(1088, 821));
       await screenshot(tester, '148-with-description');
       expect(inDetail('Susanna Clarke · 2020'), findsOneWidget);
       expect(
@@ -90,7 +90,7 @@ void main() {
     ) async {
       await pumpLibrary(
         tester,
-        size: foldSize,
+        size: const Size(1088, 821),
         books: [
           {
             'id': 3,
@@ -122,7 +122,7 @@ void main() {
       ).join(' ');
       await pumpLibrary(
         tester,
-        size: foldSize,
+        size: const Size(1088, 821),
         books: [
           {
             'id': 1,
@@ -135,7 +135,7 @@ void main() {
         ],
       );
       final button = find.widgetWithText(FilledButton, 'Continue');
-      final onScreen = Offset.zero & foldSize;
+      final onScreen = Offset.zero & const Size(1088, 821);
       expect(onScreen.contains(tester.getCenter(button)), isTrue);
       final scroller = find.descendant(
         of: find.byType(BookDetailPane),
