@@ -32,7 +32,13 @@ const atBreakpoint = Size(600, 800);
 /// Fixture shelf: one in-progress, one finished, one untouched, one finished
 /// with partial progress (the case that must not count as "reading").
 final fixtureBooks = [
-  {'id': 1, 'title': 'Piranesi', 'author': 'Susanna Clarke', 'progress': 0.54},
+  {
+    'id': 1,
+    'title': 'Piranesi',
+    'author': 'Susanna Clarke',
+    'progress': 0.54,
+    'read_at': '2026-12-01T10:00:00Z',
+  },
   {'id': 2, 'title': 'Dune', 'author': 'Frank Herbert', 'finished': true},
   {'id': 3, 'title': 'Solaris', 'author': 'Stanislaw Lem'},
   {

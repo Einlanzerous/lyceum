@@ -16,7 +16,9 @@ import '../review/review_controller.dart';
 import '../settings/server_settings.dart';
 import 'book_card.dart';
 import 'library_controller.dart';
+import 'book_selection.dart';
 import 'library_search.dart';
+import 'wide_library.dart';
 import 'series_tile.dart';
 import 'shelf.dart';
 import 'sort_controller.dart';
@@ -31,6 +33,7 @@ class LibraryScreen extends ConsumerWidget {
     final grid = ref.watch(gridViewProvider);
     final library = ref.watch(libraryControllerProvider);
     final wide = isWideLayout(context);
+    final showPanes = hasBackend && (library.asData?.value.isNotEmpty ?? false);
 
     return Scaffold(
       body: SafeArea(
@@ -49,7 +52,9 @@ class LibraryScreen extends ConsumerWidget {
               key: const ValueKey('library-content'),
               child: Column(
                 children: [
-                  _TopBar(wide: wide),
+                  // Unfolded with a shelf to show: the list + detail panes carry
+                  // their own header, so the phone top bar and header go away.
+                  if (!(wide && showPanes)) _TopBar(wide: wide),
                   Expanded(
                     child: !hasBackend
                         ? _ConnectPrompt()
@@ -68,6 +73,8 @@ class LibraryScreen extends ConsumerWidget {
                               ),
                               data: (books) => books.isEmpty
                                   ? const _EmptyShelf()
+                                  : wide
+                                  ? WideLibrary(books: books)
                                   : _Shelf(books: books, grid: grid),
                             ),
                           ),
@@ -269,18 +276,27 @@ class _Header extends ConsumerWidget {
     WidgetRef ref,
     List<Book> books,
     SortState sort,
-  ) {
-    final client = ref.read(lyceumClientProvider);
-    showSearch<void>(
-      context: context,
-      delegate: LibrarySearchDelegate(
-        books: books,
-        sort: sort,
-        coverUrlOf: client.coverUrl,
-        onOpen: (id) => context.push('/reader/$id'),
-      ),
-    );
-  }
+  ) => openLibrarySearch(context, ref, books, sort);
+}
+
+/// Opens the search overlay. A hit opens the reader on a phone and selects the
+/// book in the detail pane when unfolded.
+void openLibrarySearch(
+  BuildContext context,
+  WidgetRef ref,
+  List<Book> books,
+  SortState sort,
+) {
+  final client = ref.read(lyceumClientProvider);
+  showSearch<void>(
+    context: context,
+    delegate: LibrarySearchDelegate(
+      books: books,
+      sort: sort,
+      coverUrlOf: client.coverUrl,
+      onOpen: (id) => openBook(context, ref, id),
+    ),
+  );
 }
 
 /// Sort-key picker styled as a pill, matching the _IconPill controls.
@@ -350,6 +366,7 @@ class _Shelf extends ConsumerWidget {
     final items = buildShelf(books, sort, pinBookId: pinId);
     final listBooks = sortBooks(books, sort, pinBookId: pinId);
     return CustomScrollView(
+      key: const PageStorageKey<String>(kShelfScrollKey),
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         SliverPadding(
