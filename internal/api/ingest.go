@@ -232,17 +232,19 @@ func (a *API) ingestEPUB(ctx context.Context, data []byte, source, sourcePath st
 	}
 
 	saved, err := a.store.InsertBook(ctx, store.Book{
-		Title:       ingestTitle(md, source),
-		Author:      strings.TrimSpace(md.Author),
-		CoverPath:   coverPath,
-		FilePath:    filePath,
-		FileHash:    hash,
-		SizeBytes:   int64(len(data)),
-		SourcePath:  sourcePath,
-		Series:      strings.TrimSpace(md.Series),
-		SeriesIndex: md.SeriesIndex,
-		ReviewState: reviewState,
-		ReviewFlags: reviewFlags,
+		Title:         ingestTitle(md, source),
+		Author:        strings.TrimSpace(md.Author),
+		CoverPath:     coverPath,
+		FilePath:      filePath,
+		FileHash:      hash,
+		SizeBytes:     int64(len(data)),
+		SourcePath:    sourcePath,
+		Series:        strings.TrimSpace(md.Series),
+		SeriesIndex:   md.SeriesIndex,
+		Description:   md.Description,
+		PublishedYear: md.PublishedYear,
+		ReviewState:   reviewState,
+		ReviewFlags:   reviewFlags,
 	})
 	if err != nil {
 		return store.Book{}, ingestDuplicate, fmt.Errorf("insert book: %w", err)
@@ -294,14 +296,16 @@ func (a *API) replaceBook(ctx context.Context, existing store.Book, sourcePath s
 	}
 
 	updated, err := a.store.UpdateBookContent(ctx, existing.ID, store.Book{
-		Title:       ingestTitle(md, sourcePath),
-		Author:      strings.TrimSpace(md.Author),
-		CoverPath:   coverPath,
-		FilePath:    filePath,
-		FileHash:    hash,
-		SizeBytes:   int64(len(data)),
-		Series:      strings.TrimSpace(md.Series),
-		SeriesIndex: md.SeriesIndex,
+		Title:         ingestTitle(md, sourcePath),
+		Author:        strings.TrimSpace(md.Author),
+		CoverPath:     coverPath,
+		FilePath:      filePath,
+		FileHash:      hash,
+		SizeBytes:     int64(len(data)),
+		Series:        strings.TrimSpace(md.Series),
+		SeriesIndex:   md.SeriesIndex,
+		Description:   md.Description,
+		PublishedYear: md.PublishedYear,
 	})
 	if err != nil {
 		return store.Book{}, ingestDuplicate, fmt.Errorf("update book content: %w", err)

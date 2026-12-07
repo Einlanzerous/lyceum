@@ -17,6 +17,8 @@ class Book {
     this.reviewState,
     this.reviewFlags = const [],
     this.duplicateOf,
+    this.description,
+    this.publishedYear,
   });
 
   final int id;
@@ -62,6 +64,13 @@ class Book {
   /// outlive its pointer — the review UI has to handle the flag alone.
   final int? duplicateOf;
 
+  /// Plain-text blurb from the EPUB (LYCM-148), or null when it has none.
+  final String? description;
+
+  /// Four-digit year from the EPUB's dc:date, or null when unknown. This is the
+  /// edition's date at best, not necessarily the work's.
+  final int? publishedYear;
+
   bool get hasCover => coverUrl.isNotEmpty;
 
   Book copyWith({bool? finished}) => Book(
@@ -78,6 +87,8 @@ class Book {
     reviewState: reviewState,
     reviewFlags: reviewFlags,
     duplicateOf: duplicateOf,
+    description: description,
+    publishedYear: publishedYear,
   );
 
   factory Book.fromJson(Map<String, dynamic> json) => Book(
@@ -97,8 +108,15 @@ class Book {
         if (f is String) f,
     ],
     duplicateOf: (json['duplicate_of'] as num?)?.toInt(),
+    description: _nonEmpty(json['description'] as String?),
+    publishedYear: _year((json['published_year'] as num?)?.toInt()),
   );
 }
+
+String? _nonEmpty(String? s) =>
+    (s == null || s.trim().isEmpty) ? null : s.trim();
+
+int? _year(int? y) => (y == null || y <= 0) ? null : y;
 
 class Position {
   const Position({

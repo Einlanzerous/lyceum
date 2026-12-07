@@ -37,7 +37,12 @@ type Book struct {
 	// belongs to none; SeriesIndex is 0 when the position is unknown.
 	Series      string
 	SeriesIndex float64
-	AddedAt     time.Time
+	// Description is the book's blurb as plain text and PublishedYear the year
+	// from its dc:date, both read from EPUB metadata at ingest (LYCM-148).
+	// "" and 0 mean the EPUB declared none.
+	Description   string
+	PublishedYear int
+	AddedAt       time.Time
 	// ReviewState is the ingest-QC lifecycle (LYCM-58): ReviewPublished (on the
 	// shelf) or ReviewPending (held for review because ingest flagged an issue).
 	// ReviewFlags carries the detected issue codes for a pending book.
@@ -102,7 +107,8 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 const bookColumns = `id, title, COALESCE(author, ''), COALESCE(cover_path, ''),
 	file_path, file_hash, COALESCE(size_bytes, 0), COALESCE(source_path, ''),
 	COALESCE(series, ''), COALESCE(series_index, 0), added_at,
-	COALESCE(review_state, 'published'), review_flags, COALESCE(duplicate_of, 0)`
+	COALESCE(review_state, 'published'), review_flags, COALESCE(duplicate_of, 0),
+	COALESCE(description, ''), COALESCE(published_year, 0)`
 
 func scanBook(row pgx.Row) (Book, error) {
 	var b Book
@@ -110,7 +116,8 @@ func scanBook(row pgx.Row) (Book, error) {
 	err := row.Scan(&b.ID, &b.Title, &b.Author, &b.CoverPath,
 		&b.FilePath, &b.FileHash, &b.SizeBytes, &b.SourcePath,
 		&b.Series, &b.SeriesIndex, &b.AddedAt,
-		&b.ReviewState, &reviewFlags, &b.DuplicateOf)
+		&b.ReviewState, &reviewFlags, &b.DuplicateOf,
+		&b.Description, &b.PublishedYear)
 	if err != nil {
 		return Book{}, err
 	}
@@ -134,14 +141,15 @@ func (s *Store) InsertBook(ctx context.Context, b Book) (Book, error) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	inserted, err := scanBook(tx.QueryRow(ctx,
-		`INSERT INTO books (title, author, cover_path, file_path, file_hash, size_bytes, source_path, series, series_index, review_state, review_flags, duplicate_of)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF($10, ''), 'published'), $11::jsonb, $12)
+		`INSERT INTO books (title, author, cover_path, file_path, file_hash, size_bytes, source_path, series, series_index, review_state, review_flags, duplicate_of, description, published_year)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE(NULLIF($10, ''), 'published'), $11::jsonb, $12, $13, $14)
 		 ON CONFLICT (file_hash) DO NOTHING
 		 RETURNING `+bookColumns,
 		b.Title, nullString(b.Author), nullString(b.CoverPath),
 		b.FilePath, b.FileHash, b.SizeBytes, nullString(NormalizeSourcePath(b.SourcePath)),
 		nullString(b.Series), nullFloat(b.SeriesIndex),
-		b.ReviewState, marshalFlags(b.ReviewFlags), nullInt64(b.DuplicateOf)))
+		b.ReviewState, marshalFlags(b.ReviewFlags), nullInt64(b.DuplicateOf),
+		nullString(b.Description), nullInt64(int64(b.PublishedYear))))
 	switch {
 	case err == nil:
 		if err := tx.Commit(ctx); err != nil {
@@ -606,12 +614,14 @@ func (s *Store) UpdateBookContent(ctx context.Context, id int64, b Book) (Book, 
 		`UPDATE books
 		    SET title = $2, author = $3, cover_path = $4,
 		        file_path = $5, file_hash = $6, size_bytes = $7,
-		        series = $8, series_index = $9
+		        series = $8, series_index = $9,
+		        description = $10, published_year = $11
 		  WHERE id = $1
 		  RETURNING `+bookColumns,
 		id, b.Title, nullString(b.Author), nullString(b.CoverPath),
 		b.FilePath, b.FileHash, b.SizeBytes,
-		nullString(b.Series), nullFloat(b.SeriesIndex)))
+		nullString(b.Series), nullFloat(b.SeriesIndex),
+		nullString(b.Description), nullInt64(int64(b.PublishedYear))))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Book{}, ErrNotFound
 	}
@@ -636,6 +646,23 @@ func (s *Store) UpdateBookSeries(ctx context.Context, id int64, series string, i
 	}
 	if err != nil {
 		return Book{}, fmt.Errorf("store: update book series: %w", err)
+	}
+	return b, nil
+}
+
+// UpdateBookDescription sets a book's description and publication year and
+// touches nothing else. It backs `lyceum backfill-metadata` for books ingested
+// before LYCM-148. Empty / zero store NULL. Returns ErrNotFound if the id is gone.
+func (s *Store) UpdateBookDescription(ctx context.Context, id int64, description string, year int) (Book, error) {
+	b, err := scanBook(s.pool.QueryRow(ctx,
+		`UPDATE books SET description = $2, published_year = $3 WHERE id = $1
+		 RETURNING `+bookColumns,
+		id, nullString(description), nullInt64(int64(year))))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Book{}, ErrNotFound
+	}
+	if err != nil {
+		return Book{}, fmt.Errorf("store: update book description: %w", err)
 	}
 	return b, nil
 }

@@ -383,6 +383,13 @@ class BookDetailPane extends ConsumerWidget {
     return b.progress == null ? 'Start reading' : 'Continue';
   }
 
+  /// "Author · Year", or whichever half exists: no dangling separator, and no
+  /// placeholder when both are missing.
+  static String authorLine(Book b) => [
+    if (b.author.isNotEmpty) b.author,
+    if (b.publishedYear != null) '${b.publishedYear}',
+  ].join(' · ');
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final lyc = context.lyc;
@@ -419,10 +426,10 @@ class BookDetailPane extends ConsumerWidget {
                           color: lyc.text,
                         ),
                       ),
-                      if (book.author.isNotEmpty) ...[
+                      if (authorLine(book).isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(
-                          book.author,
+                          authorLine(book),
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w500,
@@ -456,6 +463,15 @@ class BookDetailPane extends ConsumerWidget {
                 ),
               ),
             ),
+            // Below the button, in a scrolling column: a long blurb scrolls and
+            // never pushes Continue off screen.
+            if (book.description != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                book.description!,
+                style: TextStyle(fontSize: 12.5, height: 1.6, color: lyc.muted),
+              ),
+            ],
           ],
         ),
       ),

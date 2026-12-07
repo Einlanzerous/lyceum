@@ -384,6 +384,10 @@ type bookJSON struct {
 	AddedAt     string   `json:"added_at"`
 	Series      string   `json:"series,omitempty"`
 	SeriesIndex *float64 `json:"series_index,omitempty"`
+	// Description (plain text, no markup) and PublishedYear come from the EPUB's
+	// metadata (LYCM-148). Both are omitted when the EPUB declared none.
+	Description   string `json:"description,omitempty"`
+	PublishedYear int    `json:"published_year,omitempty"`
 	// ReadAt (RFC3339) is when the book's latest reading position was recorded;
 	// it lets the client pin the most-recently-read book to the top of the
 	// shelf. Omitted when the book has never been opened.
@@ -467,6 +471,9 @@ func (a *API) bookJSONFor(b store.Book, st readerState) bookJSON {
 		Author:  b.Author,
 		AddedAt: b.AddedAt.UTC().Format(time.RFC3339),
 		Series:  b.Series,
+
+		Description:   b.Description,
+		PublishedYear: b.PublishedYear,
 	}
 	if b.ReviewState == store.ReviewPending {
 		entry.ReviewState = b.ReviewState

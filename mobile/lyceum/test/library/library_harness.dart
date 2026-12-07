@@ -38,6 +38,9 @@ final fixtureBooks = [
     'author': 'Susanna Clarke',
     'progress': 0.54,
     'read_at': '2026-12-01T10:00:00Z',
+    'published_year': 2020,
+    'description':
+        'A man lives alone in a house of endless halls and tides, keeping careful journals of everything he finds.',
   },
   {'id': 2, 'title': 'Dune', 'author': 'Frank Herbert', 'finished': true},
   {'id': 3, 'title': 'Solaris', 'author': 'Stanislaw Lem'},
