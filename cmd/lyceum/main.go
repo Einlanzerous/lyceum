@@ -376,6 +376,10 @@ func main() {
 		runFindDuplicates(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "reconcile-wanted" {
+		runReconcileWanted(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "set-series" {
 		runSetSeries(os.Args[2:])
 		return
