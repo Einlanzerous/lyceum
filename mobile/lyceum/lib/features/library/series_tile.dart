@@ -6,8 +6,10 @@ import '../../api/api_providers.dart';
 import '../../api/models.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
+import '../../widgets/breakpoints.dart';
 import '../../widgets/cover_image.dart';
 import 'book_card.dart';
+import 'book_selection.dart';
 import 'shelf.dart';
 
 String _pct(double v) => '${(v * 100).round()}%';
@@ -16,8 +18,16 @@ String _pct(double v) => '${(v * 100).round()}%';
 /// count pill and aggregate progress. Tapping opens the members sheet — the
 /// mobile take on the web's inline drawer.
 class SeriesTile extends ConsumerWidget {
-  const SeriesTile({super.key, required this.series, this.continueBookId});
+  const SeriesTile({
+    super.key,
+    required this.series,
+    this.continueBookId,
+    this.compact = false,
+  });
   final SeriesGroup series;
+
+  /// The unfolded list pane's narrow tile: one-line title, no Continue chip.
+  final bool compact;
 
   /// When set, this series is the pinned "current read": the Continue chip jumps
   /// straight into that volume instead of opening the members sheet.
@@ -78,13 +88,13 @@ class SeriesTile extends ConsumerWidget {
                           left: 8,
                           child: _CountPill(count: series.members.length),
                         ),
-                        if (continueBookId != null)
+                        if (!compact && continueBookId != null)
                           Positioned(
                             top: 8,
                             right: 8,
                             child: GestureDetector(
                               onTap: () =>
-                                  context.push('/reader/$continueBookId'),
+                                  openBook(context, ref, continueBookId!),
                               child: const ContinuePill(),
                             ),
                           ),
@@ -101,13 +111,13 @@ class SeriesTile extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? 6 : 10),
           Text(
             series.name,
-            maxLines: 2,
+            maxLines: compact ? 1 : 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: compact ? 11 : 13,
               fontWeight: FontWeight.w700,
               color: lyc.brass,
               height: 1.25,
@@ -118,7 +128,7 @@ class SeriesTile extends ConsumerWidget {
             'Series · ${_pct(series.progress)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, color: lyc.dim),
+            style: TextStyle(fontSize: compact ? 9.5 : 11.5, color: lyc.dim),
           ),
         ],
       ),
@@ -168,6 +178,9 @@ class _Seam extends StatelessWidget {
     return SizedBox(
       height: 3,
       child: Row(
+        // Stretch, or the bare ColoredBoxes get loose constraints and collapse
+        // to zero height: the seam was invisible before this.
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             flex: filled,
@@ -240,9 +253,18 @@ class _SeriesSheet extends ConsumerWidget {
     final sheetNav = Navigator.of(context);
     void closeSheet() => sheetNav.pop();
 
+    // Unfolded, picking a volume selects it in the detail pane instead of
+    // opening the reader. Resolved before the pop: the sheet's own context and
+    // ref are gone afterwards.
+    final wide = isWideLayout(context);
+    final selection = ref.read(selectedBookIdProvider.notifier);
     void open(int bookId) {
       sheetNav.pop();
-      context.push('/reader/$bookId');
+      if (wide) {
+        selection.select(bookId);
+      } else {
+        context.push('/reader/$bookId');
+      }
     }
 
     return DraggableScrollableSheet(
