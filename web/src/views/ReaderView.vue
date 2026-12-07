@@ -11,6 +11,7 @@ import { useReadingFont } from '@/reader/readingFont'
 import { useLineSpacing } from '@/reader/lineSpacing'
 import { READING_FONTS, resolveFontFamily } from '@/reader/font'
 import { LINE_SPACINGS } from '@/reader/theme'
+import { baseFontPxFor, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -55,7 +56,14 @@ let resumedTimer: ReturnType<typeof setTimeout> | undefined
 // Position sync: restore on open, debounce-save each turn, flush on leave.
 const sync = createPositionSync(bookId.value, { putKeepalive: putPositionKeepalive })
 const didResume = ref(false)
+
+// Layout: the unfolded Fold gets the wide single column (LYCM-151); everything
+// else — phones, desktop and tablet browsers — keeps today's reader.
+const { layout, widthPx } = useReaderLayout()
+const wide = computed(() => layout.value === 'wide')
+const baseFontPx = computed(() => baseFontPxFor(layout.value))
 const reader = useReader(container, bookId.value, {
+  baseFontPx,
   initialCfi: async () => {
     const cfi = await sync.restore()
     didResume.value = !!cfi
@@ -65,9 +73,13 @@ const reader = useReader(container, bookId.value, {
 })
 
 const headerTitle = computed(() => reader.title.value || `Book ${props.id}`)
-const pageLabel = computed(() =>
-  reader.totalPages.value > 0 ? `page ${reader.page.value} of ${reader.totalPages.value}` : '',
-)
+const pageLabel = computed(() => {
+  if (reader.totalPages.value <= 0) return ''
+  // Frame 36b prints a bare "p.142"; the phone layout keeps "page X of Y".
+  return wide.value
+    ? `p.${reader.page.value}`
+    : `page ${reader.page.value} of ${reader.totalPages.value}`
+})
 
 // Show the "resumed" affordance once the book has rendered at a saved place.
 watch(
@@ -157,32 +169,37 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="reader"
-    :class="{ 'reader--chromeless': chromeHidden }"
+    :class="{ 'reader--chromeless': chromeHidden, 'reader--wide': wide }"
+    :style="wide ? { '--wide-col': `${wideColumnWidthPx(widthPx)}px` } : undefined"
+    :data-layout="layout"
     :data-cfi="reader.cfi.value"
     :data-progress="reader.progress.value"
   >
     <!-- Top bar -->
     <header class="rbar">
       <button type="button" class="pill" @click="router.push('/')">
-        <span>←</span><span class="pill__label">Library</span>
+        <span>{{ wide ? '‹' : '←' }}</span
+        ><span class="pill__label">Library</span>
       </button>
 
       <div class="rbar__center">
         <div class="rbar__title">{{ headerTitle }}</div>
-        <div v-if="reader.author.value" class="rbar__author">{{ reader.author.value }}</div>
+        <div v-if="wide ? reader.chapter.value : reader.author.value" class="rbar__author">
+          {{ wide ? reader.chapter.value : reader.author.value }}
+        </div>
       </div>
 
       <div class="rbar__right">
         <button
           type="button"
           class="circle"
-          :class="{ 'is-active': settingsOpen }"
+          :class="{ 'is-active': settingsOpen, 'circle--aa': wide }"
           aria-label="Reading settings"
           aria-haspopup="dialog"
           :aria-expanded="settingsOpen"
           @click="toggleSettings()"
         >
-          ⚙
+          {{ wide ? 'Aa' : '⚙' }}
         </button>
         <button type="button" class="circle" aria-label="Contents" @click="openToc()">☰</button>
       </div>
@@ -323,7 +340,7 @@ onBeforeUnmount(() => {
     <!-- Bottom progress -->
     <footer class="rprog">
       <div class="rprog__meta">
-        <span class="rprog__chapter">{{ reader.chapter.value || 'Reading' }}</span>
+        <span v-if="!wide" class="rprog__chapter">{{ reader.chapter.value || 'Reading' }}</span>
         <span class="rprog__nums">
           <span class="rprog__pct">{{ formatProgress(reader.progress.value) }}</span>
           <template v-if="pageLabel"> · {{ pageLabel }}</template>
@@ -642,6 +659,21 @@ onBeforeUnmount(() => {
   }
 }
 
+/* Wide single column (LYCM-151, frame 36b): the unfolded Fold. Placed after the
+   760px phone block so it wins at unfolded widths on either side of it. */
+/* The text starts below the header band whether or not the chrome is showing,
+   so no control ever sits on a line of text and toggling the chrome never
+   reflows the page. The band is the bar's padding plus its tallest control
+   (the 38px Aa/menu circles), so the Android status-bar inset moves it. */
+.reader--wide {
+  --rbar-h: calc(max(18px, env(safe-area-inset-top)) + 56px);
+}
+.reader--wide .reader__surface {
+  top: calc(var(--rbar-h) + 14px);
+  bottom: 64px;
+  width: var(--wide-col, 70%);
+}
+
 /* ── Side nav ── */
 .snav {
   position: absolute;
@@ -683,6 +715,26 @@ onBeforeUnmount(() => {
 /* ── Mobile tap zones ── */
 .tapzones {
   display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 60px;
+  bottom: 70px;
+  z-index: 3;
+}
+.tapzones__z {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.tapzones__z--prev {
+  flex: 1;
+}
+.tapzones__z--mid {
+  flex: 1.1;
+}
+.tapzones__z--next {
+  flex: 1;
 }
 @media (max-width: 760px) {
   .snav {
@@ -690,27 +742,78 @@ onBeforeUnmount(() => {
   }
   .tapzones {
     display: flex;
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 60px;
-    bottom: 70px;
-    z-index: 3;
   }
-  .tapzones__z {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .tapzones__z--prev {
-    flex: 1;
-  }
-  .tapzones__z--mid {
-    flex: 1.1;
-  }
-  .tapzones__z--next {
-    flex: 1;
-  }
+}
+/* The unfolded Fold is touch-only, whatever its width: tap zones, no arrows
+   (the zones are today's 32% / middle / 32%, kept until epic question 10). */
+.reader--wide .snav {
+  display: none;
+}
+.reader--wide .tapzones {
+  display: flex;
+}
+
+/* ── Wide single column chrome (frame 36b) ── */
+.reader--wide .rbar {
+  gap: 14px;
+}
+.reader--wide .pill {
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  backdrop-filter: none;
+}
+.reader--wide .pill > span:first-child {
+  font-size: 26px;
+  line-height: 1;
+}
+.reader--wide .pill__label {
+  display: none;
+}
+.reader--wide .rbar__center {
+  flex: 1;
+  margin: 0;
+  text-align: left;
+}
+.reader--wide .rbar__title,
+.reader--wide .rbar__author {
+  max-width: none;
+}
+.reader--wide .rbar__author {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.circle--aa {
+  width: auto;
+  height: auto;
+  padding: 6px 12px;
+  border-color: rgba(201, 154, 78, 0.4);
+  background: rgba(201, 154, 78, 0.16);
+  color: var(--brass-bright);
+  font: 700 13px var(--font-ui);
+}
+.reader--wide .rprog__meta {
+  order: 2;
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  font-size: 11px;
+}
+.reader--wide .rprog {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+}
+.reader--wide .rprog__pct {
+  color: inherit;
+  font-weight: inherit;
+}
+.reader--wide .rprog__track {
+  order: 1;
+  flex: 1;
 }
 
 /* ── Bottom progress ── */
