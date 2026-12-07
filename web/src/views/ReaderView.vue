@@ -111,6 +111,14 @@ watch(
   { immediate: true },
 )
 const SPREAD_CHROME_STRIP_PX = 64
+// Half-width of the crease zone, as a share of the spread's width so it scales
+// with any foldable (no device sizes), floored at a thumb-sized minimum: a tap
+// this close to the middle of a spread
+// toggles the chrome instead of turning a page. A departure from frame 36a,
+// which only has the top edge: on a real Fold the top edge sits right under the
+// status bar and the crease is where a thumb goes first (LYCM-154).
+const SPREAD_CREASE_HALF_FRAC = 0.05
+const SPREAD_CREASE_HALF_MIN_PX = 24
 
 const pageLabel = computed(() => {
   if (reader.totalPages.value <= 0) return ''
@@ -174,9 +182,13 @@ function onZoneTouchEnd(event: TouchEvent): void {
   const frac = (touchStartX - rect.left) / rect.width
   if (spread.value) {
     // Each half turns a full spread (frame 36a). The chrome is reached from the
-    // top edge instead of a middle zone (epic question 10).
-    if (touchStartY - rect.top < SPREAD_CHROME_STRIP_PX) chromeHidden.value = !chromeHidden.value
-    else if (frac < 0.5) reader.prev()
+    // top edge or the crease instead of a middle zone (epic question 10).
+    const nearCrease =
+      Math.abs(touchStartX - (rect.left + rect.width / 2)) <
+      Math.max(SPREAD_CREASE_HALF_MIN_PX, rect.width * SPREAD_CREASE_HALF_FRAC)
+    if (touchStartY - rect.top < SPREAD_CHROME_STRIP_PX || nearCrease) {
+      chromeHidden.value = !chromeHidden.value
+    } else if (frac < 0.5) reader.prev()
     else reader.next()
     return
   }
