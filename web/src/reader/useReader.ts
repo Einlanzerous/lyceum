@@ -288,6 +288,7 @@ export function useReader(
         const at = anchors.anchor
         const loc = r.location as unknown as { start?: { cfi: string } } | undefined
         if (at && loc?.start) loc.start.cfi = at
+        verifyLayoutSoon()
       })
 
       // Metadata + TOC for the chrome (best-effort, non-fatal).
@@ -355,6 +356,57 @@ export function useReader(
 
   let settleToken = 0
 
+  /** The parts of epub.js's default manager that decide where columns go. */
+  interface ManagerInternals {
+    layout?: { delta: number; divisor: number }
+    container?: HTMLElement
+    _stageSize?: unknown
+    updateLayout(): void
+    resize(): void
+    views?: { first(): { iframe?: HTMLIFrameElement } | undefined }
+  }
+  const managerOf = (): ManagerInternals | undefined =>
+    (rendition.value as unknown as { manager?: ManagerInternals } | null)?.manager
+
+  /**
+   * epub.js only lays out again on a *window* resize. A layout switch changes
+   * the reading surface by CSS alone, so nothing tells it the container moved:
+   * its columns, delta and scroll offsets stay computed for the old width. Ask
+   * it to measure the surface as it is now (forgetting the cached size, which
+   * would otherwise make a resize a no-op).
+   */
+  function remeasure(): void {
+    const m = managerOf()
+    if (!m) return
+    m._stageSize = undefined
+    m.updateLayout()
+  }
+
+  /**
+   * Does what is on screen match the layout the reader asked for? Checked from
+   * the DOM and the manager, with no device sizes in it: the manager's page
+   * step must be the container's width and its column count the wanted one; the
+   * scroll offset must sit on a page boundary; and the rendered section must be
+   * a whole number of pages wide. A mismatch is the stale-layout state: columns
+   * from another mode sitting at an offset that is not a page.
+   */
+  function geometryMatches(): boolean {
+    const m = managerOf()
+    if (!m?.layout || !m.container) return true
+    const width = m.container.clientWidth
+    if (width <= 0) return false
+    if (m.layout.divisor !== (options.spread?.value ? 2 : 1)) return false
+    if (Math.abs(m.layout.delta - width) > 1.5) return false
+    const rest = m.container.scrollLeft % width
+    if (Math.min(rest, width - rest) > 2) return false
+    const frame = m.views?.first()?.iframe
+    if (frame) {
+      const pages = frame.getBoundingClientRect().width / width
+      if (Math.abs(pages - Math.round(pages)) * width > 3) return false
+    }
+    return true
+  }
+
   /** Is the CFI inside the span the reader is currently showing? */
   function anchorOnScreen(at: string): boolean {
     const r = rendition.value
@@ -370,11 +422,35 @@ export function useReader(
     }
   }
 
+  /** Resolves once the rendered section's size has stopped changing (bounded). */
+  async function contentSettled(): Promise<void> {
+    const doc = managerOf()?.views?.first()?.iframe?.contentDocument
+    if (!doc) return
+    try {
+      await doc.fonts?.ready
+    } catch {
+      /* no font loading API: size stability below still applies */
+    }
+    let last = -1
+    for (let i = 0; i < 12; i++) {
+      const size = doc.documentElement.scrollWidth
+      if (size === last) return
+      last = size
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+  }
+
+  const SETTLE_ATTEMPTS = 8
+
   /**
-   * After a re-layout, put the anchored position back on screen. epub.js lays a
-   * section out asynchronously (styles, fonts, its own resize observers), and a
-   * display issued before that settles lands on the old geometry, so look again
-   * until the anchor really is in view; the latest request wins.
+   * After a re-layout, put the anchored position back on screen and prove the
+   * layout is the one asked for. epub.js lays a section out asynchronously, and
+   * `currentLocation()` re-measures the container itself, so "the anchor is in
+   * the visible span" can hold while the columns are still the old mode's. Each
+   * attempt therefore re-measures, displays, and only finishes when the anchor
+   * is in view *and* the geometry matches; a mismatch drops the view and tries
+   * again, and from the fourth attempt forces a full epub.js resize. Bounded;
+   * the latest request wins.
    */
   function redisplayAnchor(): void {
     const token = ++settleToken
@@ -383,8 +459,31 @@ export function useReader(
       const r = rendition.value
       const at = anchors.anchor
       if (!r || !at || token !== settleToken) return
+      if (n >= 3) {
+        const m = managerOf()
+        if (m) {
+          m._stageSize = undefined
+          m.resize()
+        }
+      } else {
+        remeasure()
+      }
+      if (n > 0) r.clear()
       await r.display(at)
-      if (token === settleToken && n < 6 && !anchorOnScreen(at)) await attempt(n + 1)
+      // The section is still being laid out (fonts, styles, its own resize
+      // observers): a display and a check taken on that moving geometry agree
+      // with each other and are both wrong once it lands. Wait for it to hold
+      // still, then place the anchor again on the geometry that stays.
+      await contentSettled()
+      if (token !== settleToken) return
+      remeasure()
+      await r.display(at)
+      if (token !== settleToken) return
+      remeasure()
+      if (n < SETTLE_ATTEMPTS && !(anchorOnScreen(at) && geometryMatches())) {
+        settling.value = true // never leave a wrong layout showing
+        await attempt(n + 1)
+      }
     }
     // Whatever happens, the latest request ends the settling state; a request
     // that was superseded leaves it to the one that replaced it.
@@ -393,6 +492,25 @@ export function useReader(
       .finally(() => {
         if (token === settleToken) settling.value = false
       })
+  }
+
+  /**
+   * A window resize (which epub.js does handle, and the OS can send in bursts as
+   * system bars or a hinge change) can land in the middle of a layout switch or
+   * on a half-updated container. Check once it has quieted down; if the layout is
+   * wrong, run the full settle.
+   */
+  let verifyTimer: ReturnType<typeof setTimeout> | undefined
+  function verifyLayoutSoon(): void {
+    clearTimeout(verifyTimer)
+    verifyTimer = setTimeout(() => {
+      if (!rendition.value || settling.value) return
+      remeasure()
+      if (!geometryMatches()) {
+        settling.value = true
+        redisplayAnchor()
+      }
+    }, 500)
   }
 
   function next(): void {
@@ -422,6 +540,7 @@ export function useReader(
   }
 
   function destroy(): void {
+    clearTimeout(verifyTimer)
     const r = rendition.value
     if (r) {
       r.off('relocated', onRelocated)
