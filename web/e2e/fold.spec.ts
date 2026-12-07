@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Browser } from '@playwright/test'
+import { test, expect, type Page, type Browser, type BrowserContext } from '@playwright/test'
 
 // Unfolded Galaxy Z Fold reader (LYCM-151, design frame 36b). The Android app's
 // reader is this SPA inside the Android System WebView, so the layout switch
@@ -82,6 +82,29 @@ const textUnderHeader = (page: Page): Promise<string[]> =>
           hits.push(`${c.name} x text@${Math.round(t.l)},${Math.round(t.t)}`)
     return hits
   })
+
+/**
+ * Stop a spec moving the book's stored reading position (the unload flush is a
+ * keepalive PUT that page.route cannot see) and count the saves it attempts.
+ */
+const swallowSaves = (ctx: BrowserContext): Promise<void> =>
+  ctx.addInitScript(() => {
+    const w = window as unknown as { __saves: number }
+    w.__saves = 0
+    const real = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      if (
+        init?.method === 'PUT' &&
+        String(input instanceof Request ? input.url : input).includes('/sync')
+      ) {
+        w.__saves++
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      }
+      return real(input, init)
+    }
+  })
+const savesMade = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as unknown as { __saves: number }).__saves)
 
 const iframeBodyFontPx = (page: Page): Promise<number> =>
   page
@@ -519,31 +542,49 @@ test.describe('layout switch', () => {
         if (checkColumns && !hidden && frame && doc?.body) {
           const box = surface.getBoundingClientRect()
           const off = frame.getBoundingClientRect()
+          const want = reader.getAttribute('data-layout') === 'spread' ? 2 : 1
+          // What the layout dictates, from the surface alone: `want` columns, each
+          // `step` wide with the gutter inside it, the section a whole number of
+          // pages, and the scroll offset on a page boundary.
+          const holder = frame.closest('.epub-container') as HTMLElement
+          const cw = holder.clientWidth
+          const step = cw / want
+          const rest = holder.scrollLeft % cw
+          if (Math.min(rest, cw - rest) > 2)
+            w.__bad.push(`scroll offset ${holder.scrollLeft} is not on a page of ${cw}px`)
+          const pages = off.width / cw
+          if (Math.abs(pages - Math.round(pages)) * cw > 3)
+            w.__bad.push(`section is ${off.width}px: not a whole number of ${cw}px pages`)
           // One box fragment per paragraph per column: its left edge is the column's.
-          const starts = new Set<number>()
+          const cols: { l: number; w: number }[] = []
           const rects = [...doc.body.querySelectorAll('p, h1, h2')].flatMap((e) => [
             ...e.getClientRects(),
           ])
           for (const r of rects) {
             const l = r.left + off.left
-            // Full lines inside the surface only; the clipped next column does not count.
-            if (r.width > 150 && l >= box.left - 2 && l < box.right - 100) starts.add(Math.round(l))
+            // Any column touching the surface counts, including one cut off at an edge.
+            if (r.width > 150 && l < box.right - 2 && l + r.width > box.left + 2)
+              cols.push({ l, w: r.width })
           }
-          const want = reader.getAttribute('data-layout') === 'spread' ? 2 : 1
-          if (starts.size > want)
-            w.__bad.push(`${starts.size} columns on screen in ${want}-column layout`)
-          // Each column must start where the new layout puts it: the surface's
-          // left edge, or (spread) the right half. Anything else is the old
-          // layout's columns still in view.
-          const mid = box.left + box.width / 2
-          for (const x of starts) {
-            const left = x - box.left < 90
-            const right = want === 2 && Math.abs(x - mid) < 130
-            if (!left && !right)
-              w.__bad.push(
-                `a column starts at x=${x}, not where the ${want === 2 ? 'spread' : 'single'} layout puts it (surface ${Math.round(box.left)}+${Math.round(box.width)}, window ${innerWidth})`,
-              )
+          const starts = [...new Set(cols.map((c) => Math.round(c.l)))]
+          if (starts.length > want)
+            w.__bad.push(`${starts.length} columns on screen in a ${want}-column layout`)
+          if (starts.some((x) => x < box.left - 2))
+            w.__bad.push(`a column is cut off at the left edge (starts ${Math.min(...starts)})`)
+          if (starts.length > 1) {
+            // Columns sit one step apart, wherever the first one starts.
+            const first = Math.min(...starts)
+            for (const x of starts) {
+              const k = (x - first) / step
+              if (Math.abs(k - Math.round(k)) * step > 3)
+                w.__bad.push(`columns at ${starts.join('/')} are not ${Math.round(step)}px apart`)
+            }
           }
+          const widest = Math.max(...cols.map((c) => c.w), 0)
+          if (widest > step + 1 || (widest > 0 && widest < step * 0.6))
+            w.__bad.push(
+              `widest column is ${Math.round(widest)}px for a ${Math.round(step)}px step`,
+            )
         }
         setTimeout(tick, 2)
       }
@@ -574,15 +615,9 @@ test.describe('layout switch', () => {
       if (!localStorage.getItem('lyceum.unfoldedLayout'))
         localStorage.setItem('lyceum.unfoldedLayout', 'single')
     })
+    // Reading into the book must not move the stored position under the other specs.
+    await swallowSaves(ctx)
     const page = await ctx.newPage()
-    const saved: string[] = []
-    // Reading into the book would otherwise move the stored position under the
-    // other specs: swallow the saves, and count them.
-    await page.route(/\/sync/, (route) => {
-      if (route.request().method() !== 'PUT') return route.fallback()
-      saved.push(route.request().url())
-      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
-    })
     await page.goto(`/reader/${WORDS_ID}`)
     await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
     const reader = page.locator('.reader')
@@ -593,7 +628,7 @@ test.describe('layout switch', () => {
       await expect.poll(() => reader.getAttribute('data-cfi'), { timeout: 20_000 }).not.toBe(before)
     }
     await page.waitForTimeout(1500)
-    const savedBefore = saved.length
+    const savedBefore = await savesMade(page)
     const firstWord = (await visibleWordsOnScreen(page)).split(' ')[0]!
     expect(firstWord).not.toBe('')
 
@@ -654,9 +689,86 @@ test.describe('layout switch', () => {
     await page.waitForTimeout(800)
 
     expect(await violations(page), 'no frame ever showed two layouts or two views').toEqual([])
-    expect(saved.length, 'a layout switch writes no reading position').toBe(savedBefore)
+    expect(await savesMade(page), 'a layout switch writes no reading position').toBe(savedBefore)
     await ctx.close()
   })
+
+  // The owner's device: Auto -> Spread -> Single -> Auto left the page stuck on
+  // a half-cut column, a full column and another half-cut column, with the Aa
+  // popover still open. Same sequence, with and without waiting between taps,
+  // tapped quickly, at several window sizes (no device numbers in the checks:
+  // they come from the surface the layout is given).
+  for (const [W, H] of [
+    [1088, 821],
+    [900, 760],
+    [1280, 800],
+  ] as const) {
+    test(`Auto > Spread > Single > Auto at ${W}px leaves every column where the layout puts it`, async ({
+      browser,
+    }, info) => {
+      const ctx = await browser.newContext({
+        baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
+        userAgent: WEBVIEW_UA,
+        viewport: { width: W, height: H },
+        deviceScaleFactor: 1,
+        hasTouch: true,
+      })
+      await swallowSaves(ctx)
+      const page = await ctx.newPage()
+      await page.goto(`/reader/${WORDS_ID}`)
+      await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
+      const reader = page.locator('.reader')
+      await expect.poll(() => reader.getAttribute('data-cfi')).not.toBe('')
+      const showChrome = async (): Promise<void> => {
+        if (await reader.evaluate((el) => el.classList.contains('reader--chromeless')))
+          await page.touchscreen.tap(W / 2, 20)
+        await expect(reader).not.toHaveClass(/reader--chromeless/)
+      }
+      // Start from the top of the chapter whatever position is stored, then read
+      // well into it: a deep position is what a stale offset breaks.
+      await showChrome()
+      await page.getByRole('button', { name: 'Contents' }).click()
+      await page.locator('.toc__item').first().click()
+      await page.waitForTimeout(800)
+      for (let i = 0; i < 6; i++) {
+        const before = await reader.getAttribute('data-cfi')
+        await page.touchscreen.tap(W - 40, 400)
+        // Stop at the end of the book (a stored position may be deep already).
+        const moved = await expect
+          .poll(() => reader.getAttribute('data-cfi'), { timeout: 3_000 })
+          .not.toBe(before)
+          .then(
+            () => true,
+            () => false,
+          )
+        if (!moved) break
+      }
+      await page.waitForTimeout(800)
+      const firstWord = (await visibleWordsOnScreen(page)).split(' ')[0]!
+      await showChrome() // then the popover, which stays open
+      await page.locator('.circle--aa').click()
+      const seg = (name: string) =>
+        page.getByRole('group', { name: 'Layout when unfolded' }).getByRole('button', { name })
+      await expect(seg('Auto')).toBeVisible()
+      await watchFrames(page)
+
+      for (const gap of [1200, 300, 0]) {
+        for (const name of ['Auto', 'Spread', 'Single', 'Auto']) {
+          await seg(name).click({ noWaitAfter: true })
+          if (gap) await page.waitForTimeout(gap)
+        }
+        await expect(reader).not.toHaveClass(/reader--relayout/, { timeout: 15_000 })
+        await page.waitForTimeout(700)
+        await expect(page.locator('.reader__surface .epub-view')).toHaveCount(1)
+        expect(await visibleWordsOnScreen(page), `after taps ${gap}ms apart`).toContain(firstWord)
+        await page.screenshot({ path: info.outputPath(`four-step-${W}-${gap}.png`) })
+        // The popover is still open the whole time, as on the device.
+        await expect(seg('Auto')).toBeVisible()
+      }
+      expect(await violations(page), 'no frame showed a column off its place').toEqual([])
+      await ctx.close()
+    })
+  }
 
   async function visibleWordsOnScreen(page: Page): Promise<string> {
     return page
