@@ -11,7 +11,7 @@ import { useReadingFont } from '@/reader/readingFont'
 import { useLineSpacing } from '@/reader/lineSpacing'
 import { READING_FONTS, resolveFontFamily } from '@/reader/font'
 import { LINE_SPACINGS } from '@/reader/theme'
-import { baseFontPxFor, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
+import { baseFontPxFor, spreadGapPx, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -60,10 +60,16 @@ const didResume = ref(false)
 // Layout: the unfolded Fold gets the wide single column (LYCM-151); everything
 // else — phones, desktop and tablet browsers — keeps today's reader.
 const { layout, widthPx } = useReaderLayout()
-const wide = computed(() => layout.value === 'wide')
+// 'wide' covers every unfolded layout for the chrome (header, Aa, tap zones);
+// `spread` is the two-page one (LYCM-152, frame 36a).
+const wide = computed(() => layout.value !== 'standard')
+const spread = computed(() => layout.value === 'spread')
 const baseFontPx = computed(() => baseFontPxFor(layout.value))
+const spreadGap = computed(() => spreadGapPx(widthPx.value))
 const reader = useReader(container, bookId.value, {
   baseFontPx,
+  spread,
+  spreadGap,
   initialCfi: async () => {
     const cfi = await sync.restore()
     didResume.value = !!cfi
@@ -73,6 +79,26 @@ const reader = useReader(container, bookId.value, {
 })
 
 const headerTitle = computed(() => reader.title.value || `Book ${props.id}`)
+// Frame 36a prints two page numbers, outside-bottom like a book. Both are the
+// synthetic epub.js location numbers (epic question 11): the left page is the
+// current location, the right the next.
+const leftPage = computed(() => (reader.page.value > 0 ? reader.page.value : null))
+const rightPage = computed(() =>
+  reader.page.value > 0 && reader.page.value < reader.totalPages.value
+    ? reader.page.value + 1
+    : null,
+)
+// A spread has no header in the frame, so it opens with the chrome hidden; the
+// top edge brings it back. Leaving the spread restores the chrome.
+watch(
+  spread,
+  (isSpread) => {
+    chromeHidden.value = isSpread
+  },
+  { immediate: true },
+)
+const SPREAD_CHROME_STRIP_PX = 64
+
 const pageLabel = computed(() => {
   if (reader.totalPages.value <= 0) return ''
   // Frame 36b prints a bare "p.142"; the phone layout keeps "page X of Y".
@@ -133,6 +159,14 @@ function onZoneTouchEnd(event: TouchEvent): void {
   if (Math.abs(dx) > 12 || Math.abs(dy) > 12) return // a drag, not a tap
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const frac = (touchStartX - rect.left) / rect.width
+  if (spread.value) {
+    // Each half turns a full spread (frame 36a). The chrome is reached from the
+    // top edge instead of a middle zone (epic question 10).
+    if (touchStartY - rect.top < SPREAD_CHROME_STRIP_PX) chromeHidden.value = !chromeHidden.value
+    else if (frac < 0.5) reader.prev()
+    else reader.next()
+    return
+  }
   if (frac < 0.32) reader.prev()
   else if (frac > 0.68) reader.next()
   else chromeHidden.value = !chromeHidden.value
@@ -169,8 +203,19 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="reader"
-    :class="{ 'reader--chromeless': chromeHidden, 'reader--wide': wide }"
-    :style="wide ? { '--wide-col': `${wideColumnWidthPx(widthPx)}px` } : undefined"
+    :class="{
+      'reader--chromeless': chromeHidden,
+      'reader--wide': wide,
+      'reader--spread': spread,
+    }"
+    :style="
+      wide
+        ? {
+            '--wide-col': `${wideColumnWidthPx(widthPx)}px`,
+            '--gutter': `${spreadGap}px`,
+          }
+        : undefined
+    "
     :data-layout="layout"
     :data-cfi="reader.cfi.value"
     :data-progress="reader.progress.value"
@@ -303,6 +348,19 @@ onBeforeUnmount(() => {
       @touchstart.passive="onTouchStart"
       @touchend.passive="onTouchEnd"
     ></div>
+
+    <!-- Two-page spread furniture (frame 36a): crease shading, running heads,
+         outside page numbers and a 3px progress line. -->
+    <template v-if="spread">
+      <div class="spread__gutter" aria-hidden="true" />
+      <div class="spread__head spread__head--l" aria-hidden="true">{{ headerTitle }}</div>
+      <div class="spread__head spread__head--r" aria-hidden="true">{{ reader.chapter.value }}</div>
+      <div class="spread__num spread__num--l" aria-hidden="true">{{ leftPage }}</div>
+      <div class="spread__num spread__num--r" aria-hidden="true">{{ rightPage }}</div>
+      <div class="spread__line" aria-hidden="true">
+        <div :style="{ width: reader.progress.value * 100 + '%' }" />
+      </div>
+    </template>
 
     <!-- Desktop side nav -->
     <button
@@ -672,6 +730,104 @@ onBeforeUnmount(() => {
   top: calc(var(--rbar-h) + 14px);
   bottom: 64px;
   width: var(--wide-col, 70%);
+}
+
+/* Two-page spread (LYCM-152, frame 36a): the surface is the whole window, and
+   epub.js lays the two columns out inside it with the gutter at the crease. */
+.reader--spread .reader__surface {
+  top: calc(var(--rbar-h) + 14px);
+  bottom: 40px;
+  left: 0;
+  transform: none;
+  width: 100%;
+}
+.spread__gutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 44px;
+  transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0),
+    rgba(0, 0, 0, 0.28) 48%,
+    rgba(234, 234, 229, 0.05) 50%,
+    rgba(0, 0, 0, 0.28) 52%,
+    rgba(0, 0, 0, 0)
+  );
+}
+.spread__head,
+.spread__num {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  max-width: calc(50% - var(--gutter) - 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spread__head {
+  top: 26px;
+  font: 600 9.5px var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.spread__num {
+  bottom: 14px;
+  font:
+    500 11px ui-monospace,
+    monospace;
+  color: var(--dim);
+}
+/* With the chrome up, the header and footer take their places. */
+.reader--spread:not(.reader--chromeless) .spread__head,
+.reader--spread:not(.reader--chromeless) .spread__num {
+  opacity: 0;
+}
+.spread__head--l,
+.spread__num--l {
+  left: calc(var(--gutter) / 2);
+}
+.spread__head--r,
+.spread__num--r {
+  right: calc(var(--gutter) / 2);
+  text-align: right;
+}
+.spread__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 2;
+  background: var(--border-strong);
+}
+.spread__line > div {
+  height: 100%;
+  background: var(--brass);
+}
+/* The chrome overlay must not swallow taps on the top edge, which is what
+   toggles it; only its buttons take them. */
+.reader--spread .rbar {
+  pointer-events: none;
+}
+.reader--spread .rbar button {
+  pointer-events: auto;
+}
+.reader--spread .tapzones {
+  top: 0;
+  bottom: 0;
+}
+.reader--spread .tapzones__z--mid {
+  display: none;
+}
+.reader--spread .tapzones__z--prev,
+.reader--spread .tapzones__z--next {
+  flex: 1;
 }
 
 /* ── Side nav ── */
