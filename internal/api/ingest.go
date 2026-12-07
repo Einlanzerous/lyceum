@@ -59,6 +59,10 @@ type ingestConfig struct {
 	// allowDuplicate skips duplicate detection entirely, for an uploader who has
 	// looked at the conflict and wants both copies anyway (LYCM-113).
 	allowDuplicate bool
+	// watchRoot is the watched folder a folder ingest is walking. With it,
+	// ingest can read the author and title folders off the file's path and hold
+	// a book that contradicts both (LYCM-161). Empty for uploads.
+	watchRoot string
 }
 
 // ingestOption overrides one part of an ingest.
@@ -70,6 +74,12 @@ type ingestOption func(*ingestConfig)
 // wanting a better scan or another translation.
 func allowDuplicate() ingestOption {
 	return func(c *ingestConfig) { c.allowDuplicate = true }
+}
+
+// withWatchRoot tells ingest which watched folder the file came from, so it can
+// compare the file with the <Author>/<Title> folders it sits in.
+func withWatchRoot(root string) ingestOption {
+	return func(c *ingestConfig) { c.watchRoot = store.NormalizeSourcePath(root) }
 }
 
 // ingestEPUB is the single ingest path shared by HTTP upload and folder ingest:
@@ -217,6 +227,14 @@ func (a *API) ingestEPUB(ctx context.Context, data []byte, source, sourcePath st
 	// QC on it, then normalize the same bytes for storage.
 	chosen := a.chooseCover(ctx, md)
 	reviewState, reviewFlags := a.reviewOutcome(md, chosen)
+
+	// A watched-folder file that contradicts both its folders is the acquisition
+	// pipeline filing the wrong book under a wanted title (LYCM-161). It follows
+	// ingest QC like the other flags, and only fresh inserts reach this point.
+	if a.ingestQC && sourcePath != "" && ingestqc.PathMismatch(cfg.watchRoot, sourcePath, md) {
+		reviewState = store.ReviewPending
+		reviewFlags = append(reviewFlags, ingestqc.FlagPathMismatch)
+	}
 
 	// A suspected duplicate is held for a person to decide: two files of one work
 	// are often deliberate — a better scan, a different translation — so the

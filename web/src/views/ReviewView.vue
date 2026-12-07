@@ -35,6 +35,7 @@ const FLAG_LABELS: Record<string, string> = {
   low_quality_cover: 'Poor cover',
   suspicious_title: 'Odd title',
   possible_duplicate: 'Possible duplicate',
+  path_mismatch: "Doesn't match folder",
 }
 function flagLabel(code: string): string {
   return FLAG_LABELS[code] ?? code

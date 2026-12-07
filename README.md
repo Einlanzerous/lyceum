@@ -210,6 +210,22 @@ recorded before any digital file exists.
   (validate → SHA-256 dedup → store), then stamps the ISBN from the EPUB's
   `dc:identifier` onto inventory and flips it to `ingested`. Upload and folder
   ingest share one code path (`ingestEPUB`), so dedup holds across both.
+- **Folder-mismatch hold (`path_mismatch`)** — a file laid out as
+  `<watch dir>/<Author>/<Title (Year)>/<file>` whose EPUB author **and** title
+  both disagree with those folders is held in the review queue with the
+  `path_mismatch` flag (shown as "Doesn't match folder") instead of publishing.
+  That is how a wrong book ends up filed under a wanted title, for example a
+  two-book pack grabbed for one of them. Only when both sides disagree: fewer
+  than half of the title folder's words appear in the EPUB title, and the
+  author folder and EPUB creator share no name of two or more letters.
+  Subtitles, apostrophes, accents, initials, inverted authors, a trailing `()`
+  or `(year)` on the folder, missing metadata and folder and metadata in
+  different scripts never trigger it, and neither do uploads or other layouts.
+  It follows `LYCEUM_INGEST_QC` (off means no hold) and covers newly ingested
+  files, not re-stamped ones. **Rejecting a held watched-folder book tombstones
+  its path as well as its content**, so the watcher skips whatever lands at that
+  path next: a corrected file filed under the same name has to be uploaded in
+  Lyceum (or the path changed).
 - **Acquire** — the `argosy-acquisition` **Bindery** container grabs DRM-free
   EPUBs for owned titles and imports them to `/data/media/books`, where the
   watcher ingests them. The `ISBN → request a grab` step is behind an `Acquirer`

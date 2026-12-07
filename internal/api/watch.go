@@ -148,7 +148,7 @@ func (w *Watcher) consider(ctx context.Context, path string, d fs.DirEntry) {
 
 	// The file path is both the human label and the stable identity, so a
 	// re-stamped file updates its book in place instead of duplicating.
-	book, result, err := w.api.ingestEPUB(ctx, data, path, path)
+	book, result, err := w.api.ingestEPUB(ctx, data, path, path, withWatchRoot(w.dir))
 	switch {
 	case err != nil:
 		// Likely a partial write (still copying) or a non-EPUB. Record the
