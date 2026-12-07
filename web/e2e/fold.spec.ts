@@ -263,6 +263,28 @@ test.describe('two-page spread', () => {
     await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
   })
 
+  // Not tied to one device: tall, squarish and wide unfolded viewports.
+  for (const [width, height] of [
+    [690, 829],
+    [760, 1020], // tall unfolded
+    [840, 840], // squarish
+    [1088, 821],
+  ] as const) {
+    test(`${width}x${height}: a tap on the crease toggles the chrome and turns no page`, async ({
+      browser,
+    }) => {
+      const page = await open(browser, { ua: WEBVIEW_UA, width, height, layout: 'spread' })
+      const reader = page.locator('.reader')
+      const first = await reader.getAttribute('data-cfi')
+      await page.touchscreen.tap(width / 2, height / 2)
+      await expect(reader).not.toHaveClass(/reader--chromeless/)
+      await expect(page.locator('.circle--aa')).toBeVisible()
+      await page.touchscreen.tap(width / 2 + 15, height / 2)
+      await expect(reader).toHaveClass(/reader--chromeless/)
+      expect(await reader.getAttribute('data-cfi')).toBe(first)
+    })
+  }
+
   test('single is unchanged and the folded screen never spreads', async ({ browser }) => {
     const single = await open(browser, {
       ua: WEBVIEW_UA,

@@ -151,77 +151,84 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final lyc = context.lyc;
     return Scaffold(
       backgroundColor: lyc.bg,
-      body: Stack(
-        children: [
-          if (_error == null) WebViewWidget(controller: _controller),
-          if (_loading && _error == null)
-            _Overlay(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 26,
-                    height: 26,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: lyc.brass,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Finding your place…',
-                    style: TextStyle(color: lyc.muted, fontSize: 13.5),
-                  ),
-                ],
-              ),
-            ),
-          if (_error != null)
-            _Overlay(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.error_outline, color: lyc.error, size: 32),
-                  const SizedBox(height: 12),
-                  Text(
-                    "This book won't open",
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, color: lyc.muted),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton(
-                        onPressed: () => context.go('/'),
-                        child: const Text('Library'),
+      // The app is edge-to-edge (main.dart), so without this the WebView runs
+      // behind the status and navigation bars. The WebView reports
+      // env(safe-area-inset-*) as 0, so the page cannot avoid them itself: the
+      // host insets the whole page instead (the design draws the status bar
+      // above the reader too). The Scaffold colour fills the bar areas.
+      body: SafeArea(
+        child: Stack(
+          children: [
+            if (_error == null) WebViewWidget(controller: _controller),
+            if (_loading && _error == null)
+              _Overlay(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: lyc.brass,
                       ),
-                      const SizedBox(width: 10),
-                      FilledButton(
-                        onPressed: () {
-                          setState(() {
-                            _error = null;
-                            _loading = true;
-                          });
-                          _controller.reload();
-                        },
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Finding your place…',
+                      style: TextStyle(color: lyc.muted, fontSize: 13.5),
+                    ),
+                  ],
+                ),
               ),
-            ),
-        ],
+            if (_error != null)
+              _Overlay(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, color: lyc.error, size: 32),
+                    const SizedBox(height: 12),
+                    Text(
+                      "This book won't open",
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 40),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: lyc.muted),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => context.go('/'),
+                          child: const Text('Library'),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton(
+                          onPressed: () {
+                            setState(() {
+                              _error = null;
+                              _loading = true;
+                            });
+                            _controller.reload();
+                          },
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
