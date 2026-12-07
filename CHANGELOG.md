@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.16.0](https://github.com/Einlanzerous/lyceum/compare/v1.15.0...v1.16.0) (2026-12-07)
+
+
+### Features
+
+* **app:** All / Reading / Unread chips on the unfolded list pane (LYCM-147) ([#118](https://github.com/Einlanzerous/lyceum/issues/118)) ([86b6a94](https://github.com/Einlanzerous/lyceum/commit/86b6a949fa7d32d306d02829e96d84f325727707))
+* **app:** nav rail on the library at 600dp and wider (LYCM-145) ([#115](https://github.com/Einlanzerous/lyceum/issues/115)) ([3fcc726](https://github.com/Einlanzerous/lyceum/commit/3fcc726543a8180ee35d5c0d80f5610f875e07e7))
+* **app:** unfolded library is a list pane plus a detail pane (LYCM-146) ([#117](https://github.com/Einlanzerous/lyceum/issues/117)) ([e94c297](https://github.com/Einlanzerous/lyceum/commit/e94c297e403380ad87c80007c718cf22028982cf))
+* **cli:** reconcile-wanted joins wanted rows to shelved books (LYCM-160) ([#112](https://github.com/Einlanzerous/lyceum/issues/112)) ([411f8f6](https://github.com/Einlanzerous/lyceum/commit/411f8f67f9cc5395b976a36a0cb8226051afb6b5))
+* **ingest:** hold watched-folder EPUBs that contradict their folders (LYCM-161) ([#113](https://github.com/Einlanzerous/lyceum/issues/113)) ([d795fa1](https://github.com/Einlanzerous/lyceum/commit/d795fa109c4d6b15b3799338d14591580959ad78))
+* **library:** book description and publication year from EPUB to the detail pane (LYCM-148) ([#119](https://github.com/Einlanzerous/lyceum/issues/119)) ([86971a4](https://github.com/Einlanzerous/lyceum/commit/86971a489a5940d229863d5cfbe6ce1e692f94bb))
+* **reader:** Auto / Spread / Single layout setting in the Aa popover (LYCM-153) ([#120](https://github.com/Einlanzerous/lyceum/issues/120)) ([68a7ba9](https://github.com/Einlanzerous/lyceum/commit/68a7ba9ca5e6bc428ac51e30f8af6170cfc6a556))
+* **reader:** two-page spread with the crease as the gutter (LYCM-152) ([#116](https://github.com/Einlanzerous/lyceum/issues/116)) ([206e4cb](https://github.com/Einlanzerous/lyceum/commit/206e4cb293a1fcda5f0fa88ced5521e266056834))
+* **reader:** wide single column on the unfolded Fold (LYCM-151) ([#114](https://github.com/Einlanzerous/lyceum/issues/114)) ([802a38c](https://github.com/Einlanzerous/lyceum/commit/802a38c21c8dc2fbb9bdaf45408f5fbe81226e2b))
+
+
+### Bug Fixes
+
+* **reader:** fold, unfold and layout switches keep the reading position (LYCM-154) ([#121](https://github.com/Einlanzerous/lyceum/issues/121)) ([57d2414](https://github.com/Einlanzerous/lyceum/commit/57d2414306f9ca1f78cd9af686d23522b86bf93e))
+* **reader:** inset the Android WebView reader below the system bars (LYCM-154) ([#122](https://github.com/Einlanzerous/lyceum/issues/122)) ([e183d91](https://github.com/Einlanzerous/lyceum/commit/e183d91e6676c26adfd433f32babfcc4eafb4cd9))
+* **reader:** verify the rendered layout after a switch and re-lay-out until it matches (LYCM-154) ([#123](https://github.com/Einlanzerous/lyceum/issues/123)) ([4c9dea8](https://github.com/Einlanzerous/lyceum/commit/4c9dea809fd9203c1f7bf2c542b7dedb0bc20bf5))
+
 ## [1.15.0](https://github.com/Einlanzerous/lyceum/compare/v1.14.1...v1.15.0) (2026-12-03)
 
 
