@@ -37,8 +37,33 @@ export function wideColumnWidthPx(viewportPx: number): number {
 
 export type ReaderLayout = 'standard' | 'wide' | 'spread'
 
-/** What the reader does when unfolded. 'auto' arrives with LYCM-153. */
-export type UnfoldedPreference = 'single' | 'spread'
+/** What the reader does when unfolded (the Aa popover's "Layout when unfolded"). */
+export type UnfoldedPreference = 'auto' | 'spread' | 'single'
+
+/**
+ * Average advance of a character of running serif text, in em, for Auto's
+ * "40ch". Measured on rendered text in Firefox (LYCM-153 follow-up): full lines
+ * of the generated test book in an unfolded spread half (458px at 15px) held
+ * 57 characters, 0.535em each, in the DejaVu Serif fallback that Georgia
+ * resolves to on Linux - one of the widest serifs. Georgia and Android's Noto
+ * Serif run about 0.5em, so 0.5 is used: slightly conservative, and agreeing
+ * with the owner's rule of thumb. (An earlier 0.38 came from the frame's
+ * "~48ch" caption, which its own 274px column at 15px does not actually hold.)
+ */
+export const CH_EM = 0.5
+/** Each half must hold at least this many characters for Auto to pick Spread. */
+export const SPREAD_MIN_CH = 40
+
+/** Characters per line in one half of a spread at this window width and text size. */
+export function spreadCharsPerLine(widthPx: number, fontPct: number): number {
+  const column = widthPx / 2 - spreadGapPx(widthPx)
+  return column / (CH_EM * SPREAD_BASE_FONT_PX * (fontPct / 100))
+}
+
+/** Auto's rule: Spread once each half fits 40ch at the current text size. */
+export function autoPrefersSpread(widthPx: number, fontPct: number): boolean {
+  return spreadCharsPerLine(widthPx, fontPct) >= SPREAD_MIN_CH
+}
 
 /** Base type size, in px, for the 100% step in the two-page spread (frame 36a). */
 export const SPREAD_BASE_FONT_PX = 15
@@ -62,9 +87,14 @@ export function resolveReaderLayout(input: {
   androidWebView: boolean
   widthPx: number
   preference?: UnfoldedPreference
+  /** Text size, a percentage of the ladder; matters to Auto only. */
+  fontPct?: number
 }): ReaderLayout {
   if (!input.androidWebView || input.widthPx < UNFOLDED_MIN_WIDTH) return 'standard'
-  return input.preference === 'spread' ? 'spread' : 'wide'
+  const preference = input.preference ?? 'auto'
+  if (preference === 'spread') return 'spread'
+  if (preference === 'single') return 'wide'
+  return autoPrefersSpread(input.widthPx, input.fontPct ?? 100) ? 'spread' : 'wide'
 }
 
 export function baseFontPxFor(layout: ReaderLayout): number {
@@ -73,7 +103,7 @@ export function baseFontPxFor(layout: ReaderLayout): number {
 }
 
 /** Reactive layout for the current window. */
-export function useReaderLayout(): {
+export function useReaderLayout(fontPct?: Ref<number>): {
   layout: ComputedRef<ReaderLayout>
   widthPx: Ref<number>
 } {
@@ -91,7 +121,12 @@ export function useReaderLayout(): {
   onBeforeUnmount(() => window.removeEventListener('resize', onResize))
   const { preference } = useLayoutPreference()
   const layout = computed(() =>
-    resolveReaderLayout({ androidWebView, widthPx: widthPx.value, preference: preference.value }),
+    resolveReaderLayout({
+      androidWebView,
+      widthPx: widthPx.value,
+      preference: preference.value,
+      fontPct: fontPct?.value,
+    }),
   )
   return { layout, widthPx }
 }

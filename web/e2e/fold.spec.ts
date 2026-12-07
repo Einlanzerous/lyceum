@@ -15,7 +15,13 @@ const WEBVIEW_UA =
 
 async function open(
   browser: Browser,
-  opts: { ua?: string; width: number; height: number; query?: string },
+  opts: {
+    ua?: string
+    width: number
+    height: number
+    /** The persisted unfolded-layout preference; the 151 cases pin 'single'. */
+    layout?: 'auto' | 'spread' | 'single'
+  },
 ): Promise<Page> {
   const ctx = await browser.newContext({
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5180',
@@ -24,8 +30,17 @@ async function open(
     deviceScaleFactor: 2.625,
     hasTouch: !!opts.ua,
   })
+  const layout = opts.layout ?? 'single'
+  // 'auto' is the real default: leave the key unset. Set it only when absent so
+  // a reload inside a test sees what the app itself persisted.
+  if (layout !== 'auto') {
+    await ctx.addInitScript((value) => {
+      if (!localStorage.getItem('lyceum.unfoldedLayout'))
+        localStorage.setItem('lyceum.unfoldedLayout', value)
+    }, layout)
+  }
   const page = await ctx.newPage()
-  await page.goto(`/reader/${BOOK_ID}${opts.query ?? ''}`)
+  await page.goto(`/reader/${BOOK_ID}`)
   await expect(page.locator('.reader__surface iframe')).toBeVisible({ timeout: 20_000 })
   await expect(page.locator('.overlay')).toHaveCount(0, { timeout: 20_000 })
   await expect.poll(() => page.locator('.reader').getAttribute('data-cfi')).not.toBe('')
@@ -133,8 +148,7 @@ test('a desktop browser is unchanged, however wide', async ({ browser }) => {
   }
 })
 
-// LYCM-152, frame 36a. Spread is switched on with ?layout=spread until the
-// layout setting (LYCM-153) exists.
+// LYCM-152, frame 36a.
 test.describe('two-page spread', () => {
   for (const [width, height] of [
     [690, 829],
@@ -147,7 +161,7 @@ test.describe('two-page spread', () => {
         ua: WEBVIEW_UA,
         width,
         height,
-        query: '?layout=spread',
+        layout: 'spread',
       })
       await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
       expect(await iframeBodyFontPx(page)).toBe(15)
@@ -203,7 +217,7 @@ test.describe('two-page spread', () => {
     test(`${width}px: chrome clears the text, and toggling it does not move the page`, async ({
       browser,
     }) => {
-      const page = await open(browser, { ua: WEBVIEW_UA, width, height, query: '?layout=spread' })
+      const page = await open(browser, { ua: WEBVIEW_UA, width, height, layout: 'spread' })
       await expect(page.locator('.reader')).toHaveClass(/reader--chromeless/)
       const firstLine = () =>
         page
@@ -236,7 +250,7 @@ test.describe('two-page spread', () => {
       ua: WEBVIEW_UA,
       width: 690,
       height: 829,
-      query: '?layout=spread',
+      layout: 'spread',
     })
     await page.touchscreen.tap(345, 20)
     await expect(page.locator('.reader')).not.toHaveClass(/reader--chromeless/)
@@ -253,17 +267,86 @@ test.describe('two-page spread', () => {
       ua: WEBVIEW_UA,
       width: 690,
       height: 829,
-      query: '?layout=single',
+      layout: 'single',
     })
     await expect(single.locator('.reader')).toHaveAttribute('data-layout', 'wide')
     const folded = await open(browser, {
       ua: WEBVIEW_UA,
       width: 344,
       height: 882,
-      query: '?layout=spread',
+      layout: 'spread',
     })
     await expect(folded.locator('.reader')).toHaveAttribute('data-layout', 'standard')
-    const desktop = await open(browser, { width: 1280, height: 800, query: '?layout=spread' })
+    const desktop = await open(browser, { width: 1280, height: 800, layout: 'spread' })
     await expect(desktop.locator('.reader')).toHaveAttribute('data-layout', 'standard')
+  })
+})
+
+// LYCM-153, frame 36b's Aa popover: "Layout when unfolded".
+test.describe('layout setting', () => {
+  const seg = (page: Page, name: string) =>
+    page.getByRole('group', { name: 'Layout when unfolded' }).getByRole('button', { name })
+
+  test('defaults to Auto: on the 1088px Fold Spread at 100%, Single once a half drops under 40ch', async ({
+    browser,
+  }, info) => {
+    const page = await open(browser, { ua: WEBVIEW_UA, width: 1088, height: 821, layout: 'auto' })
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
+    // The chrome starts hidden in a spread; bring it back, then open Aa.
+    await page.touchscreen.tap(544, 20)
+    await page.locator('.circle--aa').click()
+    await expect(seg(page, 'Auto')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByText('picks Spread once each half fits 40ch')).toBeVisible()
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: info.outputPath('layout-popover-1088.png') })
+    // 100% -> 110, 120, 130, 150: still Spread; the fifth step (175%) flips Auto to Single.
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Larger text' }).click()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
+    await page.getByRole('button', { name: 'Larger text' }).click()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'wide')
+    // ...and back down.
+    await page.getByRole('button', { name: 'Smaller text' }).click()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
+  })
+
+  test('Auto at 100% is Single on narrower unfolded windows (690 and 600px)', async ({
+    browser,
+  }, info) => {
+    for (const width of [690, 600]) {
+      const page = await open(browser, { ua: WEBVIEW_UA, width, height: 829, layout: 'auto' })
+      await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'wide')
+      if (width === 690) await page.screenshot({ path: info.outputPath('auto-690.png') })
+    }
+  })
+
+  test('Single and Spread force their layout and persist across a reload', async ({ browser }) => {
+    const page = await open(browser, { ua: WEBVIEW_UA, width: 690, height: 829, layout: 'auto' })
+    await page.touchscreen.tap(345, 20)
+    await page.locator('.circle--aa').click()
+    await seg(page, 'Single').click()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'wide')
+    // Spread-forcing: even at a size where Auto would choose Single.
+    await page.getByRole('button', { name: 'Larger text' }).click()
+    await page.getByRole('button', { name: 'Larger text' }).click()
+    await page.getByRole('button', { name: 'Larger text' }).click()
+    await seg(page, 'Spread').click()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'spread')
+    await seg(page, 'Single').click()
+    await page.reload()
+    await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'wide')
+    expect(await page.evaluate(() => localStorage.getItem('lyceum.unfoldedLayout'))).toBe('single')
+  })
+
+  test('the control is absent folded and in a desktop browser', async ({ browser }) => {
+    for (const opts of [
+      { ua: WEBVIEW_UA, width: 344, height: 882 },
+      { width: 1280, height: 800 },
+    ]) {
+      const page = await open(browser, { ...opts, layout: 'auto' })
+      await page.getByRole('button', { name: 'Reading settings' }).click()
+      await expect(page.getByRole('dialog', { name: 'Reading settings' })).toBeVisible()
+      await expect(page.getByText('Layout when unfolded')).toHaveCount(0)
+      await expect(page.locator('.reader')).toHaveAttribute('data-layout', 'standard')
+    }
   })
 })

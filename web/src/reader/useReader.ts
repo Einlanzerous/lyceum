@@ -37,6 +37,8 @@ export interface UseReaderOptions {
   onRelocate?: (info: RelocateInfo) => void
   /** The px size the 100% step of the size ladder stands for (default 16). */
   baseFontPx?: Ref<number>
+  /** Text size as a ladder percentage; owned by the caller when the layout depends on it. */
+  fontSize?: Ref<number>
   /** Two pages side by side (LYCM-152). */
   spread?: Ref<boolean>
   /** The gutter between the pages, in px, while spread. */
@@ -95,7 +97,7 @@ export function useReader(
   const cfi = ref('')
   const atStart = ref(true)
   const atEnd = ref(false)
-  const fontSize = ref(FONT_SIZE_DEFAULT)
+  const fontSize = options.fontSize ?? ref(FONT_SIZE_DEFAULT)
   const title = ref('')
   const author = ref('')
   const chapter = ref('')

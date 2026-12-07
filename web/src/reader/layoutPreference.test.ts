@@ -1,31 +1,38 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-async function fresh(url = '/reader/1') {
+async function fresh() {
   vi.resetModules()
-  window.history.replaceState({}, '', url)
   return import('./layoutPreference')
 }
 
-describe('layout preference', () => {
+describe('layout preference (per device)', () => {
   beforeEach(() => localStorage.clear())
 
-  it('defaults to single', async () => {
+  it('defaults to Auto', async () => {
     const m = await fresh()
-    expect(m.useLayoutPreference().preference.value).toBe('single')
+    expect(m.useLayoutPreference().preference.value).toBe('auto')
   })
 
-  it('restores a saved value and ignores junk', async () => {
-    localStorage.setItem('lyceum.unfoldedLayout', 'spread')
-    expect((await fresh()).useLayoutPreference().preference.value).toBe('spread')
+  it('restores each saved choice and ignores junk', async () => {
+    for (const choice of ['auto', 'spread', 'single'] as const) {
+      localStorage.setItem('lyceum.unfoldedLayout', choice)
+      expect((await fresh()).useLayoutPreference().preference.value).toBe(choice)
+    }
     localStorage.setItem('lyceum.unfoldedLayout', 'bogus')
+    expect((await fresh()).useLayoutPreference().preference.value).toBe('auto')
+  })
+
+  it('persists a change so it survives reopening the book and restarting', async () => {
+    const m = await fresh()
+    m.useLayoutPreference().set('single')
+    await Promise.resolve() // the watcher flushes on the next tick
+    await new Promise((r) => setTimeout(r, 0))
+    expect(localStorage.getItem('lyceum.unfoldedLayout')).toBe('single')
     expect((await fresh()).useLayoutPreference().preference.value).toBe('single')
   })
 
-  it('takes ?layout= once and keeps it', async () => {
-    const m = await fresh('/reader/1?layout=spread')
-    expect(m.useLayoutPreference().preference.value).toBe('spread')
-    expect(localStorage.getItem('lyceum.unfoldedLayout')).toBe('spread')
-    const later = await fresh('/reader/2')
-    expect(later.useLayoutPreference().preference.value).toBe('spread')
+  it('ignores a ?layout= query: it is a setting, not a URL switch', async () => {
+    window.history.replaceState({}, '', '/reader/1?layout=spread')
+    expect((await fresh()).useLayoutPreference().preference.value).toBe('auto')
   })
 })
