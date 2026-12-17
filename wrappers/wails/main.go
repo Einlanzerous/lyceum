@@ -54,6 +54,7 @@ func main() {
 		MinWidth:         420,
 		MinHeight:        560,
 		WindowStartState: startState,
+		BackgroundColour: &options.RGBA{R: 0x17, G: 0x17, B: 0x17, A: 255},
 		Menu:             appMenu(app),
 		AssetServer: &assetserver.Options{
 			Assets: assets,
@@ -61,8 +62,8 @@ func main() {
 		OnStartup:     app.startup,
 		OnBeforeClose: app.beforeClose,
 		Windows: &windows.Options{
-			// Match the reader's charcoal background so window chrome doesn't
-			// flash white before the SPA paints.
+			// Match the reader's default dark --bg (web/src/styles/main.css,
+			// #171717) so the window doesn't flash white before the SPA paints.
 			WebviewIsTransparent: false,
 		},
 	})
