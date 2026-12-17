@@ -6,9 +6,17 @@ import { useIngestStore, type QueueFilter } from '@/stores/ingest'
 import type { Candidate, Edition } from '@/api/ingest'
 import { useAuthStore } from '@/stores/auth'
 import { clearSeriesDraft, loadSeriesDraft, saveSeriesDraft } from '@/library/seriesDraft'
+import { seriesNames } from '@/library/series'
+import { useLibraryStore } from '@/stores/library'
+import BrandMark from '@/components/BrandMark.vue'
+import ModalDialog from '@/components/ModalDialog.vue'
 
 const store = useIngestStore()
 const auth = useAuthStore()
+const library = useLibraryStore()
+// Series already in the library, offered as suggestions on the series inputs
+// (LYCM-97) so a multi-book series keeps one spelling without retyping.
+const knownSeries = computed(() => seriesNames(library.books))
 const initial = computed(() => auth.initial)
 const {
   batch,
@@ -53,6 +61,9 @@ const typedAuthor = ref('')
 
 onMounted(() => {
   void store.loadBatches()
+  // Suggestions only — reuse a library already loaded by the shelf, and a
+  // failed load just means no suggestions, never a blocked verify.
+  if (library.books.length === 0) void library.load()
 })
 
 watch(selected, (c) => {
@@ -249,10 +260,14 @@ function relTime(iso: string): string {
 
 <template>
   <section class="ing">
+    <!-- Series suggestions shared by both series inputs below (LYCM-97). -->
+    <datalist id="ing-known-series">
+      <option v-for="name in knownSeries" :key="name" :value="name" />
+    </datalist>
     <!-- Top bar -->
     <header class="ing__bar">
       <RouterLink to="/" class="ing__brand" title="Back to library">
-        <span class="ing__mark" aria-hidden="true" />
+        <BrandMark />
         <span class="ing__name">LYCEUM</span>
       </RouterLink>
       <span class="ing__crumb-sep">/</span>
@@ -489,6 +504,8 @@ function relTime(iso: string): string {
                       v-model="seriesName"
                       class="ing__input"
                       type="text"
+                      list="ing-known-series"
+                      autocomplete="off"
                       placeholder="Assign to a series (optional)"
                     />
                     <input
@@ -574,6 +591,8 @@ function relTime(iso: string): string {
                     v-model="seriesName"
                     class="ing__input"
                     type="text"
+                    list="ing-known-series"
+                    autocomplete="off"
                     placeholder="Series (optional)"
                     aria-label="Series"
                   />
@@ -616,12 +635,15 @@ function relTime(iso: string): string {
       </div>
 
       <!-- Add-book modal: single combined field, back-arrow nav (LYCM-75) -->
-      <div
+      <ModalDialog
         v-if="showAdd"
-        class="addm__scrim"
-        role="dialog"
-        aria-modal="true"
-        @click.self="closeAdd"
+        style="
+          --modal-bg: rgba(8, 8, 7, 0.7);
+          --modal-blur: 3px;
+          --modal-align: flex-start;
+          --modal-pad: 84px 24px 24px;
+        "
+        @close="closeAdd"
       >
         <div class="addm">
           <div class="addm__head">
@@ -656,7 +678,7 @@ function relTime(iso: string): string {
             </li>
           </ul>
         </div>
-      </div>
+      </ModalDialog>
     </template>
   </section>
 </template>
@@ -683,13 +705,6 @@ function relTime(iso: string): string {
   gap: 10px;
   text-decoration: none;
   color: var(--text);
-}
-.ing__mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  border: 2px solid var(--brass);
-  transform: rotate(45deg);
 }
 .ing__name {
   font: 800 15px var(--font-display);
@@ -1297,17 +1312,6 @@ function relTime(iso: string): string {
 }
 
 /* add-book modal */
-.addm__scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: rgba(8, 8, 7, 0.7);
-  backdrop-filter: blur(3px);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 84px 24px 24px;
-}
 .addm {
   width: 520px;
   max-width: 100%;

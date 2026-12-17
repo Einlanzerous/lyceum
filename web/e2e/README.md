@@ -2,8 +2,9 @@
 
 epub.js renders into a real iframe and is not meaningfully testable under
 jsdom/vitest, so the rendering path (LYCM-204/205/206) is covered here with a
-Playwright smoke driving the **system Chrome** (`channel: 'chrome'` — no bundled
-browser download).
+Playwright smoke driving the **system Chrome** (`channel: 'chrome'`) and, as the
+primary browser, Playwright's bundled Firefox (`bunx playwright install firefox`,
+then `--project=firefox`).
 
 ## Run
 
@@ -29,3 +30,16 @@ E2E_BOOK_ID=$ID bun run test:e2e
 
 Override `PLAYWRIGHT_BASE_URL` / `E2E_BOOK_ID` to point at a different stack.
 The specs share one book's reading position and run serially (`workers: 1`).
+
+## Unfolded Fold reader (`fold.spec.ts`)
+
+Exercises the Android-WebView layouts (wide single column, two-page spread, the
+Aa layout setting) by presenting the Fold's CSS viewports (690x829 unfolded,
+344x882 folded) with the Android System WebView user agent, Firefox only.
+The 'fold anchoring' cases need a book whose words are all unique:
+
+```sh
+bun e2e/make-fixture.mjs /tmp/words.epub "words-$(date +%s)" words
+E2E_WORDS_BOOK_ID=$(curl -sF file=@/tmp/words.epub http://localhost:8099/upload | jq .id) \
+  E2E_BOOK_ID=$ID bun run test:e2e --project=firefox
+```

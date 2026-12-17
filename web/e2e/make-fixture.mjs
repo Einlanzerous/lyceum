@@ -3,7 +3,7 @@
 // pages, so Next/Prev navigation is genuinely exercised (the repo's testdata
 // EPUBs are single-page and can't).
 //
-//   bun e2e/make-fixture.mjs <out.epub> [unique-tag]
+//   bun e2e/make-fixture.mjs <out.epub> [unique-tag] [words]
 //
 // The optional tag is woven into the identifier and content so each tagged
 // build produces distinct bytes — the backend content-addresses uploads, so a
@@ -13,12 +13,21 @@ import JSZip from 'jszip'
 
 const tag = process.argv[3] ?? 'fixed'
 
+// A third argument 'words' makes every word unique (wd00001, wd00002, ...), so
+// a spec can name the exact word at the top of the page (LYCM-154).
+const uniqueWords = process.argv[4] === 'words'
+let wordNo = 0
+const uniqueParagraph = () =>
+  `<p>${Array.from({ length: 45 }, () => `wd${String(++wordNo).padStart(5, '0')}`).join(' ')}</p>`
+
 const paragraphs = Array.from({ length: 120 }, (_, i) =>
-  `<p>Section ${i + 1}. ` +
-  'Sing, O goddess, the anger of Achilles son of Peleus, that brought ' +
-  'countless ills upon the Achaeans. Many a brave soul did it send hurrying ' +
-  'down to Hades, and many a hero did it yield a prey to dogs and vultures. ' +
-  '</p>',
+  uniqueWords
+    ? uniqueParagraph()
+    : `<p>Section ${i + 1}. ` +
+      'Sing, O goddess, the anger of Achilles son of Peleus, that brought ' +
+      'countless ills upon the Achaeans. Many a brave soul did it send hurrying ' +
+      'down to Hades, and many a hero did it yield a prey to dogs and vultures. ' +
+      '</p>',
 ).join('\n')
 
 const chapter = `<?xml version="1.0" encoding="utf-8"?>
@@ -38,7 +47,7 @@ const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="bookid">urn:uuid:lyceum-smoke-${tag}</dc:identifier>
-    <dc:title>Lyceum Smoke Sample</dc:title>
+    <dc:title>${uniqueWords ? "Lyceum Fold Words" : "Lyceum Smoke Sample"}</dc:title>
     <dc:creator>Reader Test</dc:creator>
     <dc:language>en</dc:language>
   </metadata>

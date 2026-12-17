@@ -6,6 +6,7 @@ const Map<String, String> reviewFlagLabels = {
   'low_quality_cover': 'Poor cover',
   'suspicious_title': 'Odd title',
   'possible_duplicate': 'Possible duplicate',
+  'path_mismatch': "Doesn't match folder",
 };
 
 /// The label for one flag code.

@@ -17,6 +17,8 @@ class Book {
     this.reviewState,
     this.reviewFlags = const [],
     this.duplicateOf,
+    this.description,
+    this.publishedYear,
   });
 
   final int id;
@@ -51,7 +53,7 @@ class Book {
   final String? reviewState;
 
   /// Stable issue codes for a pending book — `no_isbn`, `no_cover`,
-  /// `low_quality_cover`, `suspicious_title`, `possible_duplicate`. Empty for a
+  /// `low_quality_cover`, `suspicious_title`, `possible_duplicate`, `path_mismatch`. Empty for a
   /// published book. Unknown codes are shown verbatim rather than dropped: a
   /// server newer than the app is the normal case for a self-hosted install,
   /// and a flag nobody can see is worse than an ugly one.
@@ -61,6 +63,13 @@ class Book {
   /// server-side once that book is deleted, so a `possible_duplicate` flag can
   /// outlive its pointer — the review UI has to handle the flag alone.
   final int? duplicateOf;
+
+  /// Plain-text blurb from the EPUB (LYCM-148), or null when it has none.
+  final String? description;
+
+  /// Four-digit year from the EPUB's dc:date, or null when unknown. This is the
+  /// edition's date at best, not necessarily the work's.
+  final int? publishedYear;
 
   bool get hasCover => coverUrl.isNotEmpty;
 
@@ -78,6 +87,8 @@ class Book {
     reviewState: reviewState,
     reviewFlags: reviewFlags,
     duplicateOf: duplicateOf,
+    description: description,
+    publishedYear: publishedYear,
   );
 
   factory Book.fromJson(Map<String, dynamic> json) => Book(
@@ -97,8 +108,15 @@ class Book {
         if (f is String) f,
     ],
     duplicateOf: (json['duplicate_of'] as num?)?.toInt(),
+    description: _nonEmpty(json['description'] as String?),
+    publishedYear: _year((json['published_year'] as num?)?.toInt()),
   );
 }
+
+String? _nonEmpty(String? s) =>
+    (s == null || s.trim().isEmpty) ? null : s.trim();
+
+int? _year(int? y) => (y == null || y <= 0) ? null : y;
 
 class Position {
   const Position({

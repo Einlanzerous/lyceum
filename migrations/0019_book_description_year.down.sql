@@ -1,0 +1,2 @@
+ALTER TABLE books DROP COLUMN IF EXISTS published_year;
+ALTER TABLE books DROP COLUMN IF EXISTS description;

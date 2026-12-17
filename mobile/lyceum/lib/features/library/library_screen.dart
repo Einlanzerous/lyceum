@@ -9,12 +9,16 @@ import '../../auth/auth_controller.dart';
 import '../../auth/onboarding.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../widgets/brand_mark.dart';
+import '../../widgets/breakpoints.dart';
+import '../../widgets/nav_rail.dart';
 import '../auth/scan_onboarding.dart';
 import '../review/review_controller.dart';
 import '../settings/server_settings.dart';
 import 'book_card.dart';
 import 'library_controller.dart';
+import 'book_selection.dart';
 import 'library_search.dart';
+import 'wide_library.dart';
 import 'series_tile.dart';
 import 'shelf.dart';
 import 'sort_controller.dart';
@@ -28,6 +32,8 @@ class LibraryScreen extends ConsumerWidget {
     final hasBackend = ref.watch(hasBackendProvider);
     final grid = ref.watch(gridViewProvider);
     final library = ref.watch(libraryControllerProvider);
+    final wide = isWideLayout(context);
+    final showPanes = hasBackend && (library.asData?.value.isNotEmpty ?? false);
 
     return Scaffold(
       body: SafeArea(
@@ -35,30 +41,46 @@ class LibraryScreen extends ConsumerWidget {
         // if an upstream inset is under-reported. (Normally viewPadding.top ==
         // padding.top, so this is a no-op.)
         minimum: EdgeInsets.only(top: MediaQuery.viewPaddingOf(context).top),
-        child: Column(
+        // The Row keeps one keyed child in both layouts, so crossing the 600dp
+        // line (fold / unfold) only inserts or removes the rail: the shelf's
+        // element, and with it its scroll position, survives.
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _TopBar(),
+            if (wide) const LyceumNavRail(),
             Expanded(
-              child: !hasBackend
-                  ? _ConnectPrompt()
-                  : RefreshIndicator(
-                      color: lyc.brass,
-                      onRefresh: () => ref
-                          .read(libraryControllerProvider.notifier)
-                          .refresh(),
-                      child: library.when(
-                        loading: () => const _LoadingShelf(),
-                        error: (e, _) => _ErrorShelf(
-                          message: '$e',
-                          onRetry: () => ref
-                              .read(libraryControllerProvider.notifier)
-                              .refresh(),
-                        ),
-                        data: (books) => books.isEmpty
-                            ? const _EmptyShelf()
-                            : _Shelf(books: books, grid: grid),
-                      ),
-                    ),
+              key: const ValueKey('library-content'),
+              child: Column(
+                children: [
+                  // Unfolded with a shelf to show: the list + detail panes carry
+                  // their own header, so the phone top bar and header go away.
+                  if (!(wide && showPanes)) _TopBar(wide: wide),
+                  Expanded(
+                    child: !hasBackend
+                        ? _ConnectPrompt()
+                        : RefreshIndicator(
+                            color: lyc.brass,
+                            onRefresh: () => ref
+                                .read(libraryControllerProvider.notifier)
+                                .refresh(),
+                            child: library.when(
+                              loading: () => const _LoadingShelf(),
+                              error: (e, _) => _ErrorShelf(
+                                message: '$e',
+                                onRetry: () => ref
+                                    .read(libraryControllerProvider.notifier)
+                                    .refresh(),
+                              ),
+                              data: (books) => books.isEmpty
+                                  ? const _EmptyShelf()
+                                  : wide
+                                  ? WideLibrary(books: books)
+                                  : _Shelf(books: books, grid: grid),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -68,7 +90,11 @@ class LibraryScreen extends ConsumerWidget {
 }
 
 class _TopBar extends ConsumerWidget {
-  const _TopBar();
+  const _TopBar({this.wide = false});
+
+  /// Unfolded: the rail carries the mark and the avatar (LYCM-145), so the bar
+  /// keeps only the actions that have no home there yet.
+  final bool wide;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -83,7 +109,7 @@ class _TopBar extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          const BrandMark(),
+          if (!wide) const BrandMark(),
           const Spacer(),
           if (ref.watch(hasBackendProvider)) ...[
             // Only offered when something is actually waiting. An always-present
@@ -101,23 +127,24 @@ class _TopBar extends ConsumerWidget {
               icon: Icons.qr_code_scanner,
               onTap: () => context.push('/scan'),
             ),
-            const SizedBox(width: 10),
+            if (!wide) const SizedBox(width: 10),
           ],
-          GestureDetector(
-            onTap: () => context.push('/settings'),
-            child: CircleAvatar(
-              radius: 18,
-              backgroundColor: lyc.brassWash,
-              child: Text(
-                initial,
-                style: TextStyle(
-                  color: lyc.brassBright,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
+          if (!wide)
+            GestureDetector(
+              onTap: () => context.push('/settings'),
+              child: CircleAvatar(
+                radius: 18,
+                backgroundColor: lyc.brassWash,
+                child: Text(
+                  initial,
+                  style: TextStyle(
+                    color: lyc.brassBright,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -249,18 +276,27 @@ class _Header extends ConsumerWidget {
     WidgetRef ref,
     List<Book> books,
     SortState sort,
-  ) {
-    final client = ref.read(lyceumClientProvider);
-    showSearch<void>(
-      context: context,
-      delegate: LibrarySearchDelegate(
-        books: books,
-        sort: sort,
-        coverUrlOf: client.coverUrl,
-        onOpen: (id) => context.push('/reader/$id'),
-      ),
-    );
-  }
+  ) => openLibrarySearch(context, ref, books, sort);
+}
+
+/// Opens the search overlay. A hit opens the reader on a phone and selects the
+/// book in the detail pane when unfolded.
+void openLibrarySearch(
+  BuildContext context,
+  WidgetRef ref,
+  List<Book> books,
+  SortState sort,
+) {
+  final client = ref.read(lyceumClientProvider);
+  showSearch<void>(
+    context: context,
+    delegate: LibrarySearchDelegate(
+      books: books,
+      sort: sort,
+      coverUrlOf: client.coverUrl,
+      onOpen: (id) => openBook(context, ref, id),
+    ),
+  );
 }
 
 /// Sort-key picker styled as a pill, matching the _IconPill controls.
@@ -330,6 +366,7 @@ class _Shelf extends ConsumerWidget {
     final items = buildShelf(books, sort, pinBookId: pinId);
     final listBooks = sortBooks(books, sort, pinBookId: pinId);
     return CustomScrollView(
+      key: const PageStorageKey<String>(kShelfScrollKey),
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         SliverPadding(

@@ -147,7 +147,7 @@ trips the guard and still starts with no configuration at all.
 
 Two token namespaces exist and are never interchangeable: **session tokens** (in
 the database, guard the reader core, belong to people) and the **service tokens**
-below (`LYCEUM_API_TOKENS`, scoped, belong to programs). A service token cannot
+below (database rows, scoped, issued with `lyceum service-token`, belong to programs). A service token cannot
 read a library; a session cannot drive a Kindle delivery.
 
 | Route | |
@@ -167,9 +167,13 @@ same book on the same shared tablet without colliding.
 
 ## Ecosystem & Agent Integration (LYCM-400)
 
-Phase 4 adds two integrations on top of the core, both gated by static bearer
-tokens (`LYCEUM_API_TOKENS`, scopes `eidolon:read` / `delivery:send`). See
-[`.env.example`](.env.example) for every knob.
+Phase 4 adds two integrations on top of the core, both gated by service
+tokens: hashed database rows, one scope each (`eidolon:read` / `delivery:send`),
+issued and revoked on the server with `lyceum service-token mint|revoke|list`
+(revocation takes effect on the next request; every issue and revoke is written
+to `audit_log`). A third scope, `admin:read`, reaches only the count-only
+`GET /admin/users/active` ([docs/active-users-api.md](docs/active-users-api.md)).
+See [`.env.example`](.env.example) for every knob.
 
 - **Send to Kindle** (LYCM-401/402) — configure an SMTP relay
   (`LYCEUM_SMTP_*`) and a `LYCEUM_KINDLE_ADDR`; deliveries run off an in-process
@@ -206,6 +210,22 @@ recorded before any digital file exists.
   (validate → SHA-256 dedup → store), then stamps the ISBN from the EPUB's
   `dc:identifier` onto inventory and flips it to `ingested`. Upload and folder
   ingest share one code path (`ingestEPUB`), so dedup holds across both.
+- **Folder-mismatch hold (`path_mismatch`)** — a file laid out as
+  `<watch dir>/<Author>/<Title (Year)>/<file>` whose EPUB author **and** title
+  both disagree with those folders is held in the review queue with the
+  `path_mismatch` flag (shown as "Doesn't match folder") instead of publishing.
+  That is how a wrong book ends up filed under a wanted title, for example a
+  two-book pack grabbed for one of them. Only when both sides disagree: fewer
+  than half of the title folder's words appear in the EPUB title, and the
+  author folder and EPUB creator share no name of two or more letters.
+  Subtitles, apostrophes, accents, initials, inverted authors, a trailing `()`
+  or `(year)` on the folder, missing metadata and folder and metadata in
+  different scripts never trigger it, and neither do uploads or other layouts.
+  It follows `LYCEUM_INGEST_QC` (off means no hold) and covers newly ingested
+  files, not re-stamped ones. **Rejecting a held watched-folder book tombstones
+  its path as well as its content**, so the watcher skips whatever lands at that
+  path next: a corrected file filed under the same name has to be uploaded in
+  Lyceum (or the path changed).
 - **Acquire** — the `argosy-acquisition` **Bindery** container grabs DRM-free
   EPUBs for owned titles and imports them to `/data/media/books`, where the
   watcher ingests them. The `ISBN → request a grab` step is behind an `Acquirer`
@@ -225,6 +245,42 @@ recorded before any digital file exists.
   acquiring nothing. The boot log calls this out (`no-op acquirer`); watch for
   it. The Bindery side lives in
   [`argosy-acquisition`](../../construct-server/services/argosy-acquisition).
+
+### Reconciling wanted titles with books already on the shelf (`reconcile-wanted`)
+
+A title can sit in `inventory` as `wanted` while its EPUB is already on the
+shelf under another ISBN: ingest could not join them and opened a row of its
+own for the book. `lyceum reconcile-wanted` links such a pair. It uses the same
+environment as the server and, by default, is a **dry run**: it writes nothing
+and prints one verdict with a reason for every `wanted` row that has no book.
+
+- **link**: exactly one *published* book has the same normalized title and
+  author (the dedup rules: case, accents, punctuation, a leading article,
+  "Surname, Given") and no other wanted row matches that book.
+- **no match**: no published book matches. A held book that matches is never
+  linked; approve it in review first.
+- **ambiguous**: two or more books match, or two wanted rows match one book.
+- **blocked**: the book already owns an inventory row that differs from the
+  wanted row in normalized title or author, or carries a different `work_id`.
+  The verdict names both rows and nothing is written.
+
+Folding a link **deletes the book's own inventory rows**, so for each link the
+dry run lists every row it would delete with its ISBNs, `work_id`, series and
+index. The ISBNs move to the wanted row, which also takes the deleted row's
+`work_id` and series intent when it has none, and the series intent is applied
+to a book that has no series. If both rows carry a series intent and they
+differ, the wanted row's wins and the output prints the one that is dropped.
+
+    lyceum reconcile-wanted           # dry run
+    lyceum reconcile-wanted --apply   # perform the links
+
+Back up the database before `--apply`. `--apply` computes its own plan, and
+each link runs in one transaction that locks the wanted row, the book and its
+own rows and re-checks them, so a row that changed meanwhile is skipped or
+blocked rather than folded blind. Compare the `deleted` lines it prints with
+the dry run you approved. A second
+run changes nothing. There is no fuzzy matching: a title spelled differently,
+or a link the verdict calls blocked, is left for a person.
 
 ## Roadmap (Switchyard epics)
 

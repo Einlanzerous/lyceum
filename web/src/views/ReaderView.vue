@@ -10,7 +10,10 @@ import { useTheme, type Theme } from '@/theme'
 import { useReadingFont } from '@/reader/readingFont'
 import { useLineSpacing } from '@/reader/lineSpacing'
 import { READING_FONTS, resolveFontFamily } from '@/reader/font'
-import { LINE_SPACINGS } from '@/reader/theme'
+import { FONT_SIZE_DEFAULT, LINE_SPACINGS } from '@/reader/theme'
+import { useLayoutPreference } from '@/reader/layoutPreference'
+import type { UnfoldedPreference } from '@/reader/layout'
+import { baseFontPxFor, spreadGapPx, useReaderLayout, wideColumnWidthPx } from '@/reader/layout'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -55,7 +58,28 @@ let resumedTimer: ReturnType<typeof setTimeout> | undefined
 // Position sync: restore on open, debounce-save each turn, flush on leave.
 const sync = createPositionSync(bookId.value, { putKeepalive: putPositionKeepalive })
 const didResume = ref(false)
+
+// Layout: the unfolded Fold gets the wide single column (LYCM-151); everything
+// else — phones, desktop and tablet browsers — keeps today's reader.
+const fontSize = ref(FONT_SIZE_DEFAULT)
+const { layout, widthPx } = useReaderLayout(fontSize)
+const { preference: layoutPreference, set: setLayoutPreference } = useLayoutPreference()
+const layoutOptions: { value: UnfoldedPreference; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'spread', label: 'Spread' },
+  { value: 'single', label: 'Single' },
+]
+// 'wide' covers every unfolded layout for the chrome (header, Aa, tap zones);
+// `spread` is the two-page one (LYCM-152, frame 36a).
+const wide = computed(() => layout.value !== 'standard')
+const spread = computed(() => layout.value === 'spread')
+const baseFontPx = computed(() => baseFontPxFor(layout.value))
+const spreadGap = computed(() => spreadGapPx(widthPx.value))
 const reader = useReader(container, bookId.value, {
+  fontSize,
+  baseFontPx,
+  spread,
+  spreadGap,
   initialCfi: async () => {
     const cfi = await sync.restore()
     didResume.value = !!cfi
@@ -65,9 +89,44 @@ const reader = useReader(container, bookId.value, {
 })
 
 const headerTitle = computed(() => reader.title.value || `Book ${props.id}`)
-const pageLabel = computed(() =>
-  reader.totalPages.value > 0 ? `page ${reader.page.value} of ${reader.totalPages.value}` : '',
+// Frame 36a prints two page numbers, outside-bottom like a book. Both are the
+// synthetic epub.js location numbers (epic question 11): the left page is the
+// current location, the right the next.
+const leftPage = computed(() => (reader.page.value > 0 ? reader.page.value : null))
+const rightPage = computed(() =>
+  reader.page.value > 0 && reader.page.value < reader.totalPages.value
+    ? reader.page.value + 1
+    : null,
 )
+// A spread has no header in the frame, so it opens with the chrome hidden; the
+// top edge brings it back. Leaving the spread restores the chrome.
+watch(
+  spread,
+  (isSpread) => {
+    // Not while the settings popover is open: Auto can flip to Spread under the
+    // user's thumb as they step the text size, and hiding the chrome then would
+    // take the popover away mid-adjustment.
+    chromeHidden.value = isSpread && !settingsOpen.value
+  },
+  { immediate: true },
+)
+const SPREAD_CHROME_STRIP_PX = 64
+// Half-width of the crease zone, as a share of the spread's width so it scales
+// with any foldable (no device sizes), floored at a thumb-sized minimum: a tap
+// this close to the middle of a spread
+// toggles the chrome instead of turning a page. A departure from frame 36a,
+// which only has the top edge: on a real Fold the top edge sits right under the
+// status bar and the crease is where a thumb goes first (LYCM-154).
+const SPREAD_CREASE_HALF_FRAC = 0.05
+const SPREAD_CREASE_HALF_MIN_PX = 24
+
+const pageLabel = computed(() => {
+  if (reader.totalPages.value <= 0) return ''
+  // Frame 36b prints a bare "p.142"; the phone layout keeps "page X of Y".
+  return wide.value
+    ? `p.${reader.page.value}`
+    : `page ${reader.page.value} of ${reader.totalPages.value}`
+})
 
 // Show the "resumed" affordance once the book has rendered at a saved place.
 watch(
@@ -121,6 +180,18 @@ function onZoneTouchEnd(event: TouchEvent): void {
   if (Math.abs(dx) > 12 || Math.abs(dy) > 12) return // a drag, not a tap
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const frac = (touchStartX - rect.left) / rect.width
+  if (spread.value) {
+    // Each half turns a full spread (frame 36a). The chrome is reached from the
+    // top edge or the crease instead of a middle zone (epic question 10).
+    const nearCrease =
+      Math.abs(touchStartX - (rect.left + rect.width / 2)) <
+      Math.max(SPREAD_CREASE_HALF_MIN_PX, rect.width * SPREAD_CREASE_HALF_FRAC)
+    if (touchStartY - rect.top < SPREAD_CHROME_STRIP_PX || nearCrease) {
+      chromeHidden.value = !chromeHidden.value
+    } else if (frac < 0.5) reader.prev()
+    else reader.next()
+    return
+  }
   if (frac < 0.32) reader.prev()
   else if (frac > 0.68) reader.next()
   else chromeHidden.value = !chromeHidden.value
@@ -157,32 +228,49 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="reader"
-    :class="{ 'reader--chromeless': chromeHidden }"
+    :class="{
+      'reader--chromeless': chromeHidden,
+      'reader--wide': wide,
+      'reader--spread': spread,
+      'reader--relayout': reader.settling.value,
+    }"
+    :style="
+      wide
+        ? {
+            '--wide-col': `${wideColumnWidthPx(widthPx)}px`,
+            '--gutter': `${spreadGap}px`,
+          }
+        : undefined
+    "
+    :data-layout="layout"
     :data-cfi="reader.cfi.value"
     :data-progress="reader.progress.value"
   >
     <!-- Top bar -->
     <header class="rbar">
       <button type="button" class="pill" @click="router.push('/')">
-        <span>←</span><span class="pill__label">Library</span>
+        <span>{{ wide ? '‹' : '←' }}</span
+        ><span class="pill__label">Library</span>
       </button>
 
       <div class="rbar__center">
         <div class="rbar__title">{{ headerTitle }}</div>
-        <div v-if="reader.author.value" class="rbar__author">{{ reader.author.value }}</div>
+        <div v-if="wide ? reader.chapter.value : reader.author.value" class="rbar__author">
+          {{ wide ? reader.chapter.value : reader.author.value }}
+        </div>
       </div>
 
       <div class="rbar__right">
         <button
           type="button"
           class="circle"
-          :class="{ 'is-active': settingsOpen }"
+          :class="{ 'is-active': settingsOpen, 'circle--aa': wide }"
           aria-label="Reading settings"
           aria-haspopup="dialog"
           :aria-expanded="settingsOpen"
           @click="toggleSettings()"
         >
-          ⚙
+          {{ wide ? 'Aa' : '⚙' }}
         </button>
         <button type="button" class="circle" aria-label="Contents" @click="openToc()">☰</button>
       </div>
@@ -193,6 +281,27 @@ onBeforeUnmount(() => {
       <div v-if="settingsOpen" class="rset">
         <div class="rset__scrim" @click="settingsOpen = false" />
         <div class="rset__panel" role="dialog" aria-label="Reading settings">
+          <!-- Only where there is an unfolded layout to choose (frame 36b). -->
+          <div v-if="wide" class="rset__row rset__row--stack rset__layout">
+            <span class="rset__eyebrow">Layout when unfolded</span>
+            <div class="lseg" role="group" aria-label="Layout when unfolded">
+              <button
+                v-for="opt in layoutOptions"
+                :key="opt.value"
+                type="button"
+                class="lseg__btn"
+                :class="{ 'is-active': layoutPreference === opt.value }"
+                :aria-pressed="layoutPreference === opt.value"
+                @click="setLayoutPreference(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <p class="rset__help">
+              <b>Auto</b> picks Spread once each half fits 40ch at your text size; otherwise Single.
+            </p>
+          </div>
+
           <div class="rset__row">
             <span class="rset__label">Text size</span>
             <div class="rset__size">
@@ -287,6 +396,19 @@ onBeforeUnmount(() => {
       @touchend.passive="onTouchEnd"
     ></div>
 
+    <!-- Two-page spread furniture (frame 36a): crease shading, running heads,
+         outside page numbers and a 3px progress line. -->
+    <template v-if="spread">
+      <div class="spread__gutter" aria-hidden="true" />
+      <div class="spread__head spread__head--l" aria-hidden="true">{{ headerTitle }}</div>
+      <div class="spread__head spread__head--r" aria-hidden="true">{{ reader.chapter.value }}</div>
+      <div class="spread__num spread__num--l" aria-hidden="true">{{ leftPage }}</div>
+      <div class="spread__num spread__num--r" aria-hidden="true">{{ rightPage }}</div>
+      <div class="spread__line" aria-hidden="true">
+        <div :style="{ width: reader.progress.value * 100 + '%' }" />
+      </div>
+    </template>
+
     <!-- Desktop side nav -->
     <button
       type="button"
@@ -323,7 +445,7 @@ onBeforeUnmount(() => {
     <!-- Bottom progress -->
     <footer class="rprog">
       <div class="rprog__meta">
-        <span class="rprog__chapter">{{ reader.chapter.value || 'Reading' }}</span>
+        <span v-if="!wide" class="rprog__chapter">{{ reader.chapter.value || 'Reading' }}</span>
         <span class="rprog__nums">
           <span class="rprog__pct">{{ formatProgress(reader.progress.value) }}</span>
           <template v-if="pageLabel"> · {{ pageLabel }}</template>
@@ -566,6 +688,52 @@ onBeforeUnmount(() => {
   color: var(--dim);
 }
 
+/* Frame 36b draws the popover solid; the see-through default lets a spread's
+   text show through it. */
+.reader--wide .rset__panel {
+  background: var(--surface-raised);
+}
+
+/* Layout when unfolded (frame 36b): label, a boxed segmented control, help. */
+.rset__layout {
+  gap: 9px;
+}
+.rset__eyebrow {
+  font: 800 10px var(--font-ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.lseg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--bg);
+}
+.lseg__btn {
+  flex: 1;
+  padding: 8px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 700 12px var(--font-ui);
+  cursor: pointer;
+}
+.lseg__btn.is-active {
+  background: var(--brass);
+  color: var(--on-brass);
+}
+.rset__help {
+  margin: 0;
+  font: 400 11.5px/1.5 var(--font-ui);
+  color: var(--muted);
+}
+.rset__help b {
+  color: var(--reading);
+}
+
 /* segmented control — mirrors the Settings page */
 .seg {
   display: flex;
@@ -642,6 +810,128 @@ onBeforeUnmount(() => {
   }
 }
 
+/* Wide single column (LYCM-151, frame 36b): the unfolded Fold. Placed after the
+   760px phone block so it wins at unfolded widths on either side of it. */
+/* The text starts below the header band whether or not the chrome is showing,
+   so no control ever sits on a line of text and toggling the chrome never
+   reflows the page. The band is the bar's padding plus its tallest control
+   (the 38px Aa/menu circles), so the Android status-bar inset moves it. */
+.reader__surface {
+  transition: opacity 0.12s ease;
+}
+/* A layout switch hides the page until the new layout has settled, so a stale
+   single-column view never shows next to the new spread. */
+.reader--relayout .reader__surface {
+  opacity: 0;
+  transition: none;
+}
+.reader--wide {
+  --rbar-h: calc(max(18px, env(safe-area-inset-top)) + 56px);
+}
+.reader--wide .reader__surface {
+  top: calc(var(--rbar-h) + 14px);
+  bottom: 64px;
+  width: var(--wide-col, 70%);
+}
+
+/* Two-page spread (LYCM-152, frame 36a): the surface is the whole window, and
+   epub.js lays the two columns out inside it with the gutter at the crease. */
+.reader--spread .reader__surface {
+  top: calc(var(--rbar-h) + 14px);
+  bottom: 40px;
+  left: 0;
+  transform: none;
+  width: 100%;
+}
+.spread__gutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 44px;
+  transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0),
+    rgba(0, 0, 0, 0.28) 48%,
+    rgba(234, 234, 229, 0.05) 50%,
+    rgba(0, 0, 0, 0.28) 52%,
+    rgba(0, 0, 0, 0)
+  );
+}
+.spread__head,
+.spread__num {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  max-width: calc(50% - var(--gutter) - 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spread__head {
+  top: 26px;
+  font: 600 9.5px var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.spread__num {
+  bottom: 14px;
+  font:
+    500 11px ui-monospace,
+    monospace;
+  color: var(--dim);
+}
+/* With the chrome up, the header and footer take their places. */
+.reader--spread:not(.reader--chromeless) .spread__head,
+.reader--spread:not(.reader--chromeless) .spread__num {
+  opacity: 0;
+}
+.spread__head--l,
+.spread__num--l {
+  left: calc(var(--gutter) / 2);
+}
+.spread__head--r,
+.spread__num--r {
+  right: calc(var(--gutter) / 2);
+  text-align: right;
+}
+.spread__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 2;
+  background: var(--border-strong);
+}
+.spread__line > div {
+  height: 100%;
+  background: var(--brass);
+}
+/* The chrome overlay must not swallow taps on the top edge, which is what
+   toggles it; only its buttons take them. */
+.reader--spread .rbar {
+  pointer-events: none;
+}
+.reader--spread .rbar button {
+  pointer-events: auto;
+}
+.reader--spread .tapzones {
+  top: 0;
+  bottom: 0;
+}
+.reader--spread .tapzones__z--mid {
+  display: none;
+}
+.reader--spread .tapzones__z--prev,
+.reader--spread .tapzones__z--next {
+  flex: 1;
+}
+
 /* ── Side nav ── */
 .snav {
   position: absolute;
@@ -683,6 +973,26 @@ onBeforeUnmount(() => {
 /* ── Mobile tap zones ── */
 .tapzones {
   display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 60px;
+  bottom: 70px;
+  z-index: 3;
+}
+.tapzones__z {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.tapzones__z--prev {
+  flex: 1;
+}
+.tapzones__z--mid {
+  flex: 1.1;
+}
+.tapzones__z--next {
+  flex: 1;
 }
 @media (max-width: 760px) {
   .snav {
@@ -690,27 +1000,78 @@ onBeforeUnmount(() => {
   }
   .tapzones {
     display: flex;
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 60px;
-    bottom: 70px;
-    z-index: 3;
   }
-  .tapzones__z {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .tapzones__z--prev {
-    flex: 1;
-  }
-  .tapzones__z--mid {
-    flex: 1.1;
-  }
-  .tapzones__z--next {
-    flex: 1;
-  }
+}
+/* The unfolded Fold is touch-only, whatever its width: tap zones, no arrows
+   (the zones are today's 32% / middle / 32%, kept until epic question 10). */
+.reader--wide .snav {
+  display: none;
+}
+.reader--wide .tapzones {
+  display: flex;
+}
+
+/* ── Wide single column chrome (frame 36b) ── */
+.reader--wide .rbar {
+  gap: 14px;
+}
+.reader--wide .pill {
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  backdrop-filter: none;
+}
+.reader--wide .pill > span:first-child {
+  font-size: 26px;
+  line-height: 1;
+}
+.reader--wide .pill__label {
+  display: none;
+}
+.reader--wide .rbar__center {
+  flex: 1;
+  margin: 0;
+  text-align: left;
+}
+.reader--wide .rbar__title,
+.reader--wide .rbar__author {
+  max-width: none;
+}
+.reader--wide .rbar__author {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.circle--aa {
+  width: auto;
+  height: auto;
+  padding: 6px 12px;
+  border-color: rgba(201, 154, 78, 0.4);
+  background: rgba(201, 154, 78, 0.16);
+  color: var(--brass-bright);
+  font: 700 13px var(--font-ui);
+}
+.reader--wide .rprog__meta {
+  order: 2;
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  font-size: 11px;
+}
+.reader--wide .rprog {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+}
+.reader--wide .rprog__pct {
+  color: inherit;
+  font-weight: inherit;
+}
+.reader--wide .rprog__track {
+  order: 1;
+  flex: 1;
 }
 
 /* ── Bottom progress ── */

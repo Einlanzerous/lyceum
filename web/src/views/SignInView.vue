@@ -23,8 +23,10 @@ import {
 import { inferDeviceLabel } from '@/api/device'
 import { hasBackend, isNativeShell } from '@/api/base'
 import { peekLegacyProfileName } from '@/profile'
+import { isPlainEnter } from '@/library/keys'
 import { useAuthStore } from '@/stores/auth'
 import ServerSettings from '@/components/ServerSettings.vue'
+import BrandMark from '@/components/BrandMark.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -105,7 +107,7 @@ async function submit(): Promise<void> {
   <section class="door">
     <div class="door__card" :class="{ 'is-bad': failure?.kind === 'rejected' }">
       <div class="brand">
-        <span class="brand__mark" aria-hidden="true"></span>
+        <BrandMark />
         <span class="brand__word">LYCEUM</span>
       </div>
 
@@ -215,7 +217,7 @@ async function submit(): Promise<void> {
             maxlength="40"
             aria-label="Device name"
             @blur="editingDevice = false"
-            @keyup.enter="editingDevice = false"
+            @keydown.enter="isPlainEnter($event) && (editingDevice = false)"
           />
         </div>
 
@@ -314,13 +316,6 @@ async function submit(): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: 9px;
-}
-.brand__mark {
-  width: 15px;
-  height: 15px;
-  border-radius: 3px;
-  border: 2px solid var(--brass);
-  transform: rotate(45deg);
 }
 .brand__word {
   font: 800 15px var(--font-display);
@@ -474,7 +469,6 @@ async function submit(): Promise<void> {
   font:
     400 14px ui-monospace,
     monospace;
-  outline: none;
 }
 .key__input::placeholder {
   color: var(--dimmer);
@@ -504,7 +498,6 @@ async function submit(): Promise<void> {
   color: var(--text);
   font: 600 11.5px var(--font-ui);
   padding: 5px 8px;
-  outline: none;
 }
 .linkish {
   border: 0;

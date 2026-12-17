@@ -21,6 +21,17 @@ class LibraryController extends AsyncNotifier<List<Book>> {
     );
   }
 
+  /// Re-fetch the shelf without going through the loading state, so nothing on
+  /// screen is torn down. Used when coming back from the reader on the unfolded
+  /// layout, where the detail pane should show the progress just made. A failed
+  /// fetch leaves the shelf as it was.
+  Future<void> reload() async {
+    if (state.asData == null) return;
+    try {
+      state = AsyncData(await ref.read(lyceumClientProvider).listLibrary());
+    } catch (_) {}
+  }
+
   /// Mark a book read/unread, updating the shelf optimistically and rolling back
   /// if the server rejects it.
   Future<void> setFinished(int bookId, bool finished) async {

@@ -22,6 +22,7 @@ import { loadSort, saveSort, sortBooks, type SortDir, type SortKey } from '@/lib
 import { buildShelf, pinnedBookId } from '@/library/series'
 import { useGridColumns } from '@/library/useColumns'
 import type { Book } from '@/api/types'
+import BrandMark from '@/components/BrandMark.vue'
 
 const store = useLibraryStore()
 const { books, loading, error } = storeToRefs(store)
@@ -228,7 +229,7 @@ async function onRemove(id: number): Promise<void> {
     <!-- Floating top bar -->
     <header class="lib__bar">
       <div class="lib__brand">
-        <span class="lib__brand-mark" aria-hidden="true" />
+        <BrandMark />
         <span class="lib__brand-name">LYCEUM</span>
       </div>
 
@@ -470,13 +471,6 @@ async function onRemove(id: number): Promise<void> {
   border: 1px solid var(--border-strong);
   background: var(--glass);
   backdrop-filter: blur(10px);
-}
-.lib__brand-mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  border: 2px solid var(--brass);
-  transform: rotate(45deg);
 }
 .lib__brand-name {
   font: 800 15px var(--font-display);

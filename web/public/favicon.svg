@@ -1,11 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- The Lyceum brand mark: a brass rounded square rotated 45° into a diamond
-       outline (mirrors .lib__brand-mark in LibraryView.vue). The stroke follows
-       the UA colour scheme, matching the app's own light/dark brass. -->
-  <style>
-    .mark { stroke: #9c6f2e; }
-    @media (prefers-color-scheme: dark) { .mark { stroke: #c99a4e; } }
-  </style>
-  <rect class="mark" x="7" y="7" width="18" height="18" rx="4"
-        fill="none" stroke-width="3" transform="rotate(45 16 16)" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6c07a"/><stop offset="1" stop-color="#b0803a"/></linearGradient></defs>
+  <rect width="100" height="100" rx="15" fill="#1b1a18"/>
+  <!-- The glyph spans y 20-85; the lift centres it on the tile. -->
+  <g transform="translate(0 -2.5)">
+    <rect x="17" y="28" width="12" height="50" rx="2" fill="url(#b)"/>
+    <rect x="32" y="36" width="10" height="42" rx="2" fill="url(#b)"/>
+    <rect x="45" y="20" width="20" height="58" rx="2" fill="url(#b)"/>
+    <rect x="68" y="30" width="13" height="48" rx="2" fill="url(#b)"/>
+    <path d="M17 35h12M68 37h13M68 71h13" stroke="#1b1a18" stroke-width="2"/>
+    <path d="M45 27h20M45 71h20" stroke="#1b1a18" stroke-width="1.6"/>
+    <rect x="50.34" y="53.04" width="9.32" height="9.32" rx="2" transform="rotate(45 55 57.7)" fill="none" stroke="#1b1a18" stroke-width="1.6" opacity=".8"/>
+    <rect x="13" y="80" width="74" height="5" rx="2.5" fill="#e6c07a" opacity=".6"/>
+  </g>
 </svg>
