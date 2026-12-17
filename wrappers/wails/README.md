@@ -67,6 +67,20 @@ Live development against a running backend:
 wails dev
 ```
 
+## Native shell (LYCM-305)
+
+- **Menu bar** — File → Exit (Ctrl+Q), View → Reload (Ctrl+R) / Toggle Full
+  Screen (F11), Help → repo and releases links. Callbacks are Wails runtime
+  calls, not bound methods, so `-skipbindings` builds stay lossless.
+- **Window state** — size, position and maximised-ness are saved to
+  `%AppData%\Lyceum\window-state.json` on close and restored on launch
+  (`winstate/`, Wails-free so it tests on any host). Corrupt or undersized files
+  are ignored; delete the file to reset.
+- **Background** — the native window background is the SPA's default dark
+  `--bg` (`#171717`), so there is no white flash before the first paint. If
+  `--bg` changes in `web/src/styles/main.css`, update `BackgroundColour` in
+  `main.go` with it.
+
 ## Installer & releases
 
 `make wails-windows` produces the bare `Lyceum.exe`. For distribution, build an
