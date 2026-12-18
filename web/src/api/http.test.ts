@@ -7,6 +7,7 @@ import {
   setUnauthorizedHandler,
   suppressUnauthorized,
 } from './http'
+import { __setNativeShell } from './base'
 
 function mockFetch(impl: (url: string, init?: RequestInit) => Response) {
   const fn = vi.fn((url: string, init?: RequestInit) => Promise.resolve(impl(url, init)))
@@ -22,6 +23,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  __setNativeShell(null)
 })
 
 describe('session token', () => {
@@ -54,6 +56,18 @@ describe('apiFetch', () => {
     await apiFetch('/library')
 
     expect(fn.mock.calls[0]![1]!.credentials).toBe('include')
+  })
+
+  it('sends the bearer and no cookies from the native shell', async () => {
+    __setNativeShell(true)
+    setSessionToken('lyc_abc')
+    const fn = mockFetch(() => new Response('{}', { status: 200 }))
+
+    await apiFetch('/library')
+
+    const init = fn.mock.calls[0]![1]!
+    expect(init.credentials).toBe('omit')
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer lyc_abc')
   })
 
   it('omits Authorization entirely when signed out', async () => {

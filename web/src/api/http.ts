@@ -15,10 +15,12 @@
 //     header. Without the cookie every cover would 401 the moment the server
 //     turns enforcement on.
 //
-// `credentials: 'include'` is what makes the cookie travel on the cross-origin
-// native path too; same-origin web sends it regardless.
+// The native shell sends no cookies at all (`credentials: 'omit'`, LYCM-168): the
+// server never opts into credentialed CORS, and the session cookie is
+// SameSite=Lax, so it could not travel there anyway. Covers in the shell are
+// fetched with the bearer instead (coverSrc.ts).
 
-import { apiUrl } from './base'
+import { apiUrl, isNativeShell } from './base'
 import { readError } from './client'
 
 const TOKEN_KEY = 'lyceum.session_token'
@@ -98,7 +100,11 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   const token = getSessionToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const res = await fetch(apiUrl(path), { ...init, headers, credentials: 'include' })
+  // The native shell is a different origin and authenticates by bearer alone. A
+  // credentialed request there is blocked unless the server opts into cookies,
+  // which it does not.
+  const credentials: RequestCredentials = isNativeShell() ? 'omit' : 'include'
+  const res = await fetch(apiUrl(path), { ...init, headers, credentials })
 
   if (res.status === 401 && suppressDepth === 0) {
     // Only a token we *held* can expire. A 401 with no token at all just means
