@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import SignInView from './SignInView.vue'
 import { ApiError } from '@/api/client'
 import * as authApi from '@/api/auth'
-import { __resetServerCache, __setNativeShell, getServerUrl } from '@/api/base'
+import { __resetServerCache, __setDefaultServer, __setNativeShell, getServerUrl } from '@/api/base'
 import { getSessionToken, setSessionToken } from '@/api/http'
 import { useServer } from '@/api/useServer'
 
@@ -171,6 +171,20 @@ describe('SignInView in the desktop shell (LYCM-168)', () => {
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(getServerUrl()).toBe('')
     expect(authApi.redeemInvite).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['saved', () => useServer().save('https://lib.example')],
+    ['built in', () => __setDefaultServer('https://lib.example')],
+  ])('still asks with no session when the link names the %s server', async (_, arrange) => {
+    arrange()
+    useServer().server.value = 'https://lib.example'
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, link)
+
+    expect(wrapper.find('dialog').text()).toContain('lib.example')
+    expect(authApi.redeemInvite).not.toHaveBeenCalled()
+    __setDefaultServer(null)
   })
 
   it('connects and redeems on Connect', async () => {

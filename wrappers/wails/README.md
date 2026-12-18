@@ -77,7 +77,8 @@ this shell. A bare key or pairing code works once a server is saved in
 Settings → Connection.
 
 Changing the server there tries the new one first. Nothing changes if it does not
-answer; if it does, this device is signed out of the old one.
+answer; if it does, this device forgets its session on the old one (the server
+still lists it until you revoke it there).
 
 The first launch of a build with the storage marker (`lyceum.storage_v`) drops
 any server URL and session an older build saved.

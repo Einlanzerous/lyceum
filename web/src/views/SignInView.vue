@@ -102,7 +102,8 @@ async function submit(): Promise<void> {
   if (isNativeShell()) {
     const named = parseInviteServer(token.value)
     const current = server.value ? canonicalServerUrl(server.value) : ''
-    if (named && canonicalServerUrl(named.origin) !== current) {
+    // With no session every link is confirmed, the saved or built-in server's too.
+    if (named && (!getSessionToken() || canonicalServerUrl(named.origin) !== current)) {
       pendingServer.value = named
       return
     }
@@ -351,12 +352,12 @@ async function redeem(): Promise<boolean> {
     </div>
     <p v-if="serverProblem" class="foot" role="alert">{{ serverProblem }}</p>
 
-    <ModalDialog v-if="pendingServer" @close="pendingServer = null">
-      <div class="offline confirm" aria-labelledby="confirm-title">
+    <ModalDialog v-if="pendingServer" aria-labelledby="confirm-title" @close="pendingServer = null">
+      <div class="offline confirm">
         <div id="confirm-title" class="offline__title">
           Connect to the library at {{ pendingServer.host }}?
         </div>
-        <div v-if="currentHost" class="offline__body">
+        <div v-if="currentHost && currentHost !== pendingServer.host" class="offline__body">
           {{ currentHost }} → {{ pendingServer.host }}
         </div>
         <div class="offline__body">Your invite key is sent there. Check the address is right.</div>
