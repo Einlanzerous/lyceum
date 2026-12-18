@@ -3,6 +3,10 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -131,4 +135,57 @@ func TestParseCORSOrigins(t *testing.T) {
 	if len(got) != 1 || got[0] != "*" {
 		t.Fatalf("wildcard should collapse to [\"*\"], got %v", got)
 	}
+}
+
+// The routes the reader calls with a verb other than GET/POST/PUT (LYCM-168).
+func TestCORS_PreflightPatchAndDelete(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPatch, "/auth/me"},
+		{http.MethodDelete, "/auth/session"},
+		{http.MethodDelete, "/auth/sessions/1"},
+		{http.MethodDelete, "/admin/users/1"},
+		{http.MethodPatch, "/books/1"},
+		{http.MethodDelete, "/books/1"},
+	} {
+		var ran bool
+		h := CORS(DefaultCORSOrigins, okHandler(&ran))
+		req := httptest.NewRequest(http.MethodOptions, tc.path, nil)
+		req.Header.Set("Origin", "http://wails.localhost")
+		req.Header.Set("Access-Control-Request-Method", tc.method)
+		req.Header.Set("Access-Control-Request-Headers", "authorization")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("%s %s: status = %d, want 204", tc.method, tc.path, rec.Code)
+		}
+		if !allowsMethod(rec.Header().Get("Access-Control-Allow-Methods"), tc.method) {
+			t.Errorf("%s %s: method not in Allow-Methods", tc.method, tc.path)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Errorf("%s %s: Allow-Credentials = %q, want none", tc.method, tc.path, got)
+		}
+	}
+}
+
+// Every verb registered in api.go has to be advertised, or a new route works
+// from the web build and silently fails from the desktop shell.
+func TestCORS_AllowMethodsCoversRoutes(t *testing.T) {
+	src, err := os.ReadFile("api.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`"([A-Z]+) /`).FindAllStringSubmatch(string(src), -1)
+	if len(routes) == 0 {
+		t.Fatal("no route patterns found in api.go")
+	}
+	for _, m := range routes {
+		if m[1] != http.MethodHead && !allowsMethod(corsMethods, m[1]) {
+			t.Errorf("route verb %s is missing from corsMethods", m[1])
+		}
+	}
+}
+
+func allowsMethod(list, method string) bool {
+	return slices.Contains(strings.Split(list, ", "), method)
 }

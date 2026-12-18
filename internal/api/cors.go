@@ -22,6 +22,10 @@ var DefaultCORSOrigins = []string{
 // EPUB/cover blob fetches.
 const corsHeaders = "Authorization, Content-Type, Range"
 
+// corsMethods must name every verb a route is registered under: a preflight for
+// one that is missing fails in the browser, and the request is never sent.
+const corsMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+
 // corsExpose lets the webview read the blob-streaming response headers epub.js
 // and <img> rely on for ranged/partial content.
 const corsExpose = "Content-Length, Content-Range, Accept-Ranges"
@@ -34,9 +38,9 @@ const corsExpose = "Content-Length, Content-Range, Accept-Ranges"
 // otherwise 405 it). A disallowed origin is left without CORS headers, so the
 // browser blocks it — exactly the intended deny.
 //
-// Passing a single "*" origin allows any origin (echoed back, since the reader
-// authenticates with a bearer header rather than cookies, so no credentialed
-// wildcard restriction applies).
+// Access-Control-Allow-Credentials is never sent: the cross-origin shell
+// authenticates with a bearer header, not cookies. That is also what makes a
+// single "*" origin (allow any, echoed back) safe.
 func CORS(allowed []string, next http.Handler) http.Handler {
 	wildcard := false
 	set := make(map[string]struct{}, len(allowed))
@@ -85,7 +89,7 @@ func CORS(allowed []string, next http.Handler) http.Handler {
 
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", corsMethods)
 		// Echo the requested headers when the browser advertises them, else fall
 		// back to the known set — covers preflights that omit the hint.
 		if reqHeaders := r.Header.Get("Access-Control-Request-Headers"); reqHeaders != "" {
