@@ -3,29 +3,40 @@
 // and as the Library's first-run prompt. Lets the user point the app at their
 // Lyceum server, test reachability (GET /healthz), and save. In the web build
 // the app is served by the backend same-origin, so this is never rendered.
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { probeServer } from '@/api/probe'
+import { useAuthStore } from '@/stores/auth'
 import { useServer } from '@/api/useServer'
 import { normalizeServerUrl } from '@/api/base'
 import { isPlainEnter } from '@/library/keys'
 
-const emit = defineEmits<{ saved: [] }>()
-
-const { server, save } = useServer()
+const { server, switchServer } = useServer()
+const auth = useAuthStore()
+const router = useRouter()
 const draft = ref(server.value)
 
 type Status = { kind: 'ok' | 'error' | 'testing'; message: string }
 const status = ref<Status | null>(null)
 
-function onSave(): void {
+async function onSave(): Promise<void> {
   const url = normalizeServerUrl(draft.value)
   if (!url) {
     status.value = { kind: 'error', message: 'Enter your server URL.' }
     return
   }
-  save(url)
-  draft.value = url
-  status.value = { kind: 'ok', message: 'Saved.' }
-  emit('saved')
+  status.value = { kind: 'testing', message: 'Contacting server…' }
+  const result = await switchServer(url)
+  if (!result.ok) {
+    status.value = { kind: 'error', message: result.message }
+    return
+  }
+  draft.value = server.value
+  status.value = { kind: 'ok', message: result.changed ? 'Saved.' : 'Already connected there.' }
+  if (!result.changed) return
+  // Replacing the current route with itself would not re-run the guard, so name
+  // the destination.
+  await router.replace(auth.status === 'signedOut' ? '/sign-in' : '/')
 }
 
 async function onTest(): Promise<void> {
@@ -35,28 +46,24 @@ async function onTest(): Promise<void> {
     return
   }
   status.value = { kind: 'testing', message: 'Contacting server…' }
-  try {
-    const res = await fetch(`${url}/healthz`)
-    if (!res.ok) {
-      status.value = { kind: 'error', message: `Server responded ${res.status}.` }
-      return
-    }
-    status.value = { kind: 'ok', message: 'Reached the server.' }
-  } catch {
-    // A network/CORS failure lands here — the most common first-run mistake.
-    status.value = {
-      kind: 'error',
-      message: 'Could not reach the server. Check the URL and that it is running.',
-    }
-  }
+  const result = await probeServer(url)
+  status.value = { kind: result.ok ? 'ok' : 'error', message: result.message }
 }
+
+const host = computed(() => {
+  try {
+    return new URL(server.value).host
+  } catch {
+    return ''
+  }
+})
 </script>
 
 <template>
   <div class="conn">
     <label class="conn__label" for="server-url">Server URL</label>
     <p class="conn__hint">
-      The address of your Lyceum server, e.g. <code>http://192.168.1.10:8080</code>.
+      The address of your Lyceum server, e.g. <code>https://library.example.com</code>.
     </p>
     <div class="conn__row">
       <input
@@ -68,12 +75,15 @@ async function onTest(): Promise<void> {
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
-        placeholder="http://your-server:8080"
+        placeholder="https://library.example.com"
         @keydown.enter="isPlainEnter($event) && onSave()"
       />
       <button type="button" class="conn__btn conn__btn--ghost" @click="onTest">Test</button>
       <button type="button" class="conn__btn conn__btn--brass" @click="onSave">Save</button>
     </div>
+    <p v-if="host && auth.status === 'signedIn'" class="conn__hint conn__now">
+      Connected to {{ host }} as {{ auth.displayName }}
+    </p>
     <p v-if="status" class="conn__status" :class="`conn__status--${status.kind}`" role="status">
       {{ status.message }}
     </p>
@@ -97,6 +107,10 @@ async function onTest(): Promise<void> {
 .conn__hint code {
   font-family: var(--font-mono, monospace);
   color: var(--reading);
+}
+.conn__now {
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
 }
 .conn__row {
   display: flex;

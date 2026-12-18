@@ -52,7 +52,7 @@ build for friends & family pointed at *your* server, bake the URL in via
 `bun run build:native`):
 
 ```sh
-VITE_LYCEUM_DEFAULT_SERVER=http://your-server:5174 make wails-windows
+VITE_LYCEUM_DEFAULT_SERVER=https://library.example.com make wails-windows
 ```
 
 That build skips the first-run prompt and loads the library immediately; the
@@ -66,6 +66,25 @@ Live development against a running backend:
 ```sh
 wails dev
 ```
+
+## Connecting and signing in (LYCM-168)
+
+On a server that enforces sign-in, paste the **whole invite link** into the
+sign-in screen. The app shows the host it names, and connects only once you
+confirm. Links carry a host when the server sets `LYCEUM_MOBILE_BASE_URL`; point
+that at the direct `https` hostname, since Cloudflare Access SSO cannot work from
+this shell. A bare key or pairing code works once a server is saved in
+Settings → Connection.
+
+Changing the server there tries the new one first. Nothing changes if it does not
+answer; if it does, this device is signed out of the old one.
+
+The first launch of a build with the storage marker (`lyceum.storage_v`) drops
+any server URL and session an older build saved.
+
+Use `https`. Plain `http` works today because Wails serves the app from
+`http://wails.localhost`; a future Wails serving `https://wails.localhost` would
+block it as mixed content.
 
 ## Native shell (LYCM-305)
 

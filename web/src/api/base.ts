@@ -17,6 +17,10 @@
 // (The Android app is a separate native Flutter project, not this SPA.)
 
 const SERVER_KEY = 'lyceum.server_url'
+export const TOKEN_KEY = 'lyceum.session_token'
+// Schema marker for what the native shell keeps in localStorage (LYCM-168).
+const STORAGE_MARKER_KEY = 'lyceum.storage_v'
+const STORAGE_VERSION = '1'
 
 // Build-time target, injected by Vite (see vite.config.ts `define`). 'native'
 // is set by `bun run build:native`, which the wrappers consume; an ordinary
@@ -89,12 +93,44 @@ export function getServerUrl(): string {
 }
 
 /**
+ * The first launch of a build with the marker drops whatever an older shell
+ * saved, once: those installs point at Tailscale-era addresses with sessions to
+ * match. The marker is written first, so storage that refuses writes is left
+ * alone rather than wiped on every launch.
+ */
+export function migrateStorage(): void {
+  if (!isNativeShell()) return
+  try {
+    if (localStorage.getItem(STORAGE_MARKER_KEY) !== null) return
+    localStorage.setItem(STORAGE_MARKER_KEY, STORAGE_VERSION)
+    localStorage.removeItem(SERVER_KEY)
+    localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage blocked: there is nothing saved that we could read either.
+  }
+}
+
+// Bumped whenever the backend changes, so a response still in flight from the
+// previous server can be recognised and dropped.
+let epoch = 0
+export function serverEpoch(): number {
+  return epoch
+}
+
+/** The URL the user saved, or '' — never the baked default. */
+export function getSavedServerUrl(): string {
+  getServerUrl()
+  return serverCache ?? ''
+}
+
+/**
  * Persist the backend URL the native shell should call. Passing an empty value
  * clears it. The value is normalized (trimmed, no trailing slash) so callers
  * can pass whatever the user typed.
  */
 export function setServerUrl(url: string): void {
   const normalized = normalizeServerUrl(url)
+  if ((normalized || defaultServer()) !== getServerUrl()) epoch++
   serverCache = normalized || null
   try {
     if (normalized) localStorage.setItem(SERVER_KEY, normalized)
@@ -143,3 +179,8 @@ export function __setDefaultServer(value: string | null): void {
 export function __resetServerCache(): void {
   serverCache = undefined
 }
+
+// Runs when this module is first imported, which is before anything can read the
+// saved server or token: both are read through here or through a module that
+// imports it.
+migrateStorage()

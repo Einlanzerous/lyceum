@@ -8,6 +8,11 @@ import { __resetServerCache, __setNativeShell } from '@/api/base'
 import { useServer } from '@/api/useServer'
 import type { Book } from '@/api/types'
 
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}))
+
 const books: Book[] = [
   { id: 1, title: 'Dune', author: 'Herbert', cover_url: '/books/1/cover', progress: 0.42 },
   { id: 2, title: 'No Cover', author: 'Anon', cover_url: '' },
@@ -181,6 +186,10 @@ describe('LibraryView', () => {
     const wrapper = mountView()
     const store = useLibraryStore()
 
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
+    )
     await wrapper.find('#server-url').setValue('http://home.lan:8080')
     await wrapper.find('.conn__btn--brass').trigger('click')
     await flushPromises()
@@ -188,6 +197,7 @@ describe('LibraryView', () => {
     expect(store.load).toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('Connect to your library')
     wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 
   // LYCM-109: a duplicate that gets onto the shelf has to be removable.

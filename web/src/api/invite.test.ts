@@ -5,6 +5,8 @@ import {
   inviteSignInUrl,
   looksLikePairingCode,
   normalizePairingCode,
+  extractServerOrigin,
+  parseInviteServer,
 } from './invite'
 
 describe('extractInviteToken', () => {
@@ -77,5 +79,38 @@ describe('pairing codes', () => {
     expect(extractPairingCode('http://host:8080/sign-in?code=bk4t9q2m')).toBe('BK4T9Q2M')
     expect(extractPairingCode('http://host/sign-in')).toBeNull()
     expect(extractPairingCode('nonsense')).toBeNull()
+  })
+})
+
+describe('the server an invite link names (LYCM-168)', () => {
+  it.each([
+    ['https://lib.example/sign-in?token=lyc_x', 'https://lib.example'],
+    ['https://lib.example:8443/sign-in/?code=ABCD2345#f', 'https://lib.example:8443'],
+    ['http://localhost:8080/sign-in?token=lyc_x', 'http://localhost:8080'],
+    ['http://127.0.0.5/sign-in?token=lyc_x', 'http://127.0.0.5'],
+    ['http://[::1]:8080/sign-in?token=lyc_x', 'http://[::1]:8080'],
+  ])('accepts %s', (link, origin) => {
+    expect(extractServerOrigin(link)).toBe(origin)
+  })
+
+  it.each([
+    'javascript:alert(1)?token=lyc_x',
+    'ftp://lib.example/sign-in?token=lyc_x',
+    'file:///sign-in?token=lyc_x',
+    'data:text/plain,?token=lyc_x',
+    'https://evil@lib.example/sign-in?token=lyc_x',
+    'https:///?token=',
+    'https://lib.example/sign-in',
+    'lyc_bare',
+    'ABCD2345',
+    'http://192.168.1.10/sign-in?token=lyc_x',
+  ])('refuses %s', (input) => {
+    expect(extractServerOrigin(input)).toBeNull()
+  })
+
+  it('flags plain http to another machine, and shows the real host', () => {
+    expect(parseInviteServer('http://192.168.1.10/sign-in?token=lyc_x')?.insecure).toBe(true)
+    expect(parseInviteServer('http://127.0.0.1.evil.test/?token=lyc_x')?.insecure).toBe(true)
+    expect(parseInviteServer('https://lib.еxample/?token=lyc_x')?.host).toContain('xn--')
   })
 })

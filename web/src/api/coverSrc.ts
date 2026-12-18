@@ -15,7 +15,7 @@
 // send the bearer token — and hand the <img> an object URL instead.
 
 import { reactive } from 'vue'
-import { isNativeShell } from './base'
+import { isNativeShell, serverEpoch } from './base'
 import { coverUrl } from './client'
 import { apiFetch } from './http'
 
@@ -73,14 +73,20 @@ export function coverSrc(id: number): string {
 
   if (!inFlight.has(id)) {
     inFlight.add(id)
+    const askedOf = serverEpoch()
     scheduleCoverFetch(async () => {
+      // Book ids are only unique per server: never ask, or keep an answer, once
+      // the backend has changed.
+      if (askedOf !== serverEpoch()) return
       try {
         const res = await apiFetch(`/books/${id}/cover`)
-        if (res.ok) objectUrls.set(id, URL.createObjectURL(await res.blob()))
+        if (!res.ok) return
+        const blob = await res.blob()
+        if (askedOf === serverEpoch()) objectUrls.set(id, URL.createObjectURL(blob))
       } catch {
         // A cover that won't load is a placeholder, not an error worth surfacing.
       } finally {
-        inFlight.delete(id)
+        if (askedOf === serverEpoch()) inFlight.delete(id)
       }
     })
   }
@@ -96,4 +102,12 @@ export function invalidateCover(id: number): void {
   const url = objectUrls.get(id)
   if (url) URL.revokeObjectURL(url)
   objectUrls.delete(id)
+}
+
+/** Forget every cover, for when the app is pointed at a different server. */
+export function resetCovers(): void {
+  for (const url of objectUrls.values()) URL.revokeObjectURL(url)
+  objectUrls.clear()
+  inFlight.clear()
+  fetchQueue.length = 0
 }

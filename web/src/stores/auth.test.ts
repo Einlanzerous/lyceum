@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetSessionCache, getSessionToken, setSessionToken } from '@/api/http'
 import { useAuthStore } from './auth'
+import { __setNativeShell, setServerUrl } from '@/api/base'
 
 const OWNER = { id: 1, email: 'ada@home.lan', display_name: 'Ada', is_owner: true }
 
@@ -110,6 +111,34 @@ describe('load', () => {
       String(url).endsWith('/auth/sso/cloudflare'),
     )
     expect(calledSso).toBe(false)
+  })
+})
+
+describe('load in the desktop shell (LYCM-168)', () => {
+  afterEach(() => {
+    setServerUrl('')
+    __setNativeShell(null)
+  })
+
+  it('is signed out, asking nobody, until a server is saved', async () => {
+    __setNativeShell(true)
+    const fn = mockFetch(() => new Response('<html>', { status: 200 }))
+    const auth = useAuthStore()
+
+    await auth.load()
+
+    expect(auth.status).toBe('signedOut')
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('never tries Cloudflare SSO, which cannot work from there', async () => {
+    __setNativeShell(true)
+    setServerUrl('https://lib.example')
+    const fn = mockFetch(() => json(401, {}))
+
+    await useAuthStore().load()
+
+    expect(fn.mock.calls.map(([url]) => url).join()).not.toContain('/auth/sso/cloudflare')
   })
 })
 

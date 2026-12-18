@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { serverEpoch } from '@/api/base'
 import {
   ApiError,
   type BookPatch,
@@ -42,7 +43,11 @@ export const useLibraryStore = defineStore('library', {
       this.loading = true
       this.error = null
       try {
-        this.books = await listLibrary()
+        const askedOf = serverEpoch()
+        const books = await listLibrary()
+        // Late answer from a server we have since left.
+        if (askedOf !== serverEpoch()) return
+        this.books = books
       } catch (err) {
         this.error = err instanceof Error ? err.message : 'failed to load library'
       } finally {
