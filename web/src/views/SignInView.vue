@@ -19,9 +19,14 @@ import {
   extractPairingCode,
   looksLikePairingCode,
   normalizePairingCode,
+  parseInviteServer,
+  type InviteServer,
 } from '@/api/invite'
 import { inferDeviceLabel } from '@/api/device'
-import { hasBackend, isNativeShell } from '@/api/base'
+import { getSavedServerUrl, isNativeShell } from '@/api/base'
+import { canonicalServerUrl, useServer } from '@/api/useServer'
+import { getSessionToken, setSessionToken } from '@/api/http'
+import ModalDialog from '@/components/ModalDialog.vue'
 import { peekLegacyProfileName } from '@/profile'
 import { isPlainEnter } from '@/library/keys'
 import { useAuthStore } from '@/stores/auth'
@@ -40,6 +45,20 @@ const submitting = ref(false)
 type Failure = { kind: 'rejected' } | { kind: 'throttled' } | { kind: 'unreachable' } | null
 const failure = ref<Failure>(null)
 const showServer = ref(false)
+
+// The native shell learns its server from the invite link (LYCM-168), but never
+// silently: the key goes to whatever host the link names.
+const { server, switchServer, save } = useServer()
+const pendingServer = ref<InviteServer | null>(null)
+const serverProblem = ref('')
+const needsServer = computed(() => isNativeShell() && !server.value)
+const currentHost = computed(() => {
+  try {
+    return new URL(server.value).host
+  } catch {
+    return ''
+  }
+})
 
 // Someone who has been reading for months already has a name in this browser.
 // Greeting them by it is the difference between "sign in to this app you've
@@ -78,18 +97,66 @@ const initial = computed(() => (returningName.value.trim()[0] ?? 'R').toUpperCas
 
 async function submit(): Promise<void> {
   if (!canSubmit.value) return
-  submitting.value = true
   failure.value = null
+  serverProblem.value = ''
+  if (isNativeShell()) {
+    const named = parseInviteServer(token.value)
+    const current = server.value ? canonicalServerUrl(server.value) : ''
+    // With no session every link is confirmed, the saved or built-in server's too.
+    if (named && (!getSessionToken() || canonicalServerUrl(named.origin) !== current)) {
+      pendingServer.value = named
+      return
+    }
+    if (needsServer.value) {
+      serverProblem.value = 'Point this app at your library first, or paste the whole invite link.'
+      return
+    }
+  }
+  submitting.value = true
   try {
-    // The one field takes either a full invite or the short pairing code; route
-    // by shape so the person never has to say which they have.
+    await redeem()
+  } finally {
+    submitting.value = false
+  }
+}
+
+// Switch first (redeeming needs the new server), and go back if the key is
+// refused, so a mistyped or spent invite doesn't cost the library you had.
+async function confirmServer(): Promise<void> {
+  const next = pendingServer.value
+  if (!next || submitting.value) return
+  pendingServer.value = null
+  submitting.value = true
+  const previous = { url: getSavedServerUrl(), token: getSessionToken() }
+  try {
+    const result = await switchServer(next.origin)
+    if (!result.ok) {
+      serverProblem.value = result.message
+      return
+    }
+    if (!(await redeem())) {
+      save(previous.url)
+      setSessionToken(previous.token)
+      auth.$reset()
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function redeem(): Promise<boolean> {
+  try {
+    // The one field takes a key, a short pairing code, or a link carrying either.
     const raw = token.value
-    if (looksLikePairingCode(raw)) {
-      await auth.signInWithCode(normalizePairingCode(raw), deviceLabel.value)
+    const linked = parseInviteServer(raw)
+    const value = linked ? (extractInviteToken(raw) ?? extractPairingCode(raw) ?? raw) : raw
+    if (looksLikePairingCode(value)) {
+      await auth.signInWithCode(normalizePairingCode(value), deviceLabel.value)
     } else {
-      await auth.signIn(raw, deviceLabel.value)
+      await auth.signIn(value, deviceLabel.value)
     }
     await router.replace('/')
+    return true
   } catch (err) {
     // A 401 is the credential being bad; a 429 is the pairing-code rate limit.
     // Anything else — most often a dead server on the native path — is not the
@@ -97,8 +164,7 @@ async function submit(): Promise<void> {
     if (err instanceof ApiError && err.status === 401) failure.value = { kind: 'rejected' }
     else if (err instanceof ApiError && err.status === 429) failure.value = { kind: 'throttled' }
     else failure.value = { kind: 'unreachable' }
-  } finally {
-    submitting.value = false
+    return false
   }
 }
 </script>
@@ -280,14 +346,42 @@ async function submit(): Promise<void> {
     </div>
 
     <!-- A native shell that has never been pointed anywhere can't sign in at all. -->
-    <div v-else-if="isNativeShell() && !hasBackend()" class="offline">
+    <div v-else-if="needsServer" class="offline">
       <div class="offline__title">Point this app at your library first.</div>
       <div class="offline__server"><ServerSettings /></div>
     </div>
+    <p v-if="serverProblem" class="foot" role="alert">{{ serverProblem }}</p>
+
+    <ModalDialog v-if="pendingServer" aria-labelledby="confirm-title" @close="pendingServer = null">
+      <div class="offline confirm">
+        <div id="confirm-title" class="offline__title">
+          Connect to the library at {{ pendingServer.host }}?
+        </div>
+        <div v-if="currentHost && currentHost !== pendingServer.host" class="offline__body">
+          {{ currentHost }} → {{ pendingServer.host }}
+        </div>
+        <div class="offline__body">Your invite key is sent there. Check the address is right.</div>
+        <div v-if="pendingServer.insecure" class="offline__body confirm__warn">
+          This link is not encrypted (http). Anyone on the network could read your key.
+        </div>
+        <div class="offline__actions">
+          <button type="button" class="btn btn--ghost" @click="pendingServer = null">Cancel</button>
+          <button type="button" class="btn btn--brass" @click="confirmServer">Connect</button>
+        </div>
+      </div>
+    </ModalDialog>
   </section>
 </template>
 
 <style scoped>
+.confirm {
+  overflow-wrap: anywhere;
+  background: var(--surface-raised);
+}
+.confirm__warn {
+  color: var(--error);
+}
+
 .door {
   min-height: 100%;
   display: flex;

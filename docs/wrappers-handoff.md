@@ -30,10 +30,16 @@ same-origin backend, so two seams were added:
 
 2. **CORS on the backend.** [`internal/api/cors.go`](../internal/api/cors.go)
    wraps the whole mux (in `cmd/lyceum/main.go`). The fixed native origins
-   (`DefaultCORSOrigins`: `http://wails.localhost`, `http://localhost`, …) are
+   (`DefaultCORSOrigins`: `http://wails.localhost`, `https://wails.localhost`) are
    allowed out of the box; `LYCEUM_CORS_ORIGINS` extends them (or `*`). Preflight
    `OPTIONS` is answered here before the method-specific routes can 405 it. The
    same-origin web build sends no `Origin` and is unaffected.
+
+3. **Sign-in from the desktop shell (LYCM-168).** Bearer only, no cookies and no
+   Cloudflare Access SSO. A pasted invite link names the server (confirmed before
+   use), so the `https` direct hostname in `LYCEUM_MOBILE_BASE_URL` is the
+   supported path. A one-time storage reset drops what pre-marker builds saved.
+   Details in [`wrappers/wails/README.md`](../wrappers/wails/README.md).
 
 ## The wrappers
 

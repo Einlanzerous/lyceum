@@ -74,3 +74,42 @@ export function extractPairingCode(raw: string): string | null {
   const norm = normalizePairingCode(candidate)
   return norm.length === PAIRING_CODE_LEN ? norm : null
 }
+
+// --- The server an invite link names (LYCM-168) ---
+
+export interface InviteServer {
+  origin: string
+  /** Host and port as the confirm dialog shows them; non-ASCII arrives as punycode. */
+  host: string
+  /** Plain http to another machine: the key would travel unencrypted. */
+  insecure: boolean
+}
+
+function isLoopback(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
+}
+
+/**
+ * The server a pasted invite link points at, or null when the input is not an
+ * http(s) link carrying a token or code. Links with embedded credentials are
+ * refused: `https://trusted@elsewhere` reads as one host and goes to another.
+ */
+export function parseInviteServer(raw: string): InviteServer | null {
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  if (url.username || url.password || !url.host) return null
+  if (!url.searchParams.has('token') && !url.searchParams.has('code')) return null
+  const insecure = url.protocol === 'http:' && !isLoopback(url.hostname)
+  return { origin: url.origin, host: url.host, insecure }
+}
+
+/** The link's origin, only where it is safe to use without a warning. */
+export function extractServerOrigin(raw: string): string | null {
+  const server = parseInviteServer(raw)
+  return server && !server.insecure ? server.origin : null
+}

@@ -1,10 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createTestingPinia } from '@pinia/testing'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import SignInView from './SignInView.vue'
 import { ApiError } from '@/api/client'
 import * as authApi from '@/api/auth'
+import { __resetServerCache, __setDefaultServer, __setNativeShell, getServerUrl } from '@/api/base'
+import { getSessionToken, setSessionToken } from '@/api/http'
+import { useServer } from '@/api/useServer'
 
 // Real auth store over a mocked API so we exercise the QR auto-redeem path
 // (LYCM-88) end-to-end from the URL query.
@@ -120,5 +123,106 @@ describe('SignInView QR auto-redeem', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Too many tries')
+  })
+})
+
+describe('SignInView in the desktop shell (LYCM-168)', () => {
+  const user = { id: 1, email: 'a@b.c', display_name: 'Ada', is_owner: false }
+  const link = 'https://lib.example/sign-in?token=lyc_link'
+
+  beforeEach(() => {
+    localStorage.clear()
+    __resetServerCache()
+    useServer().save('')
+    setSessionToken('')
+    __setNativeShell(true)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(new Response('{}', { status: url.endsWith('/healthz') ? 200 : 401 })),
+      ),
+    )
+  })
+
+  afterEach(() => {
+    useServer().save('')
+    setSessionToken('')
+    __setNativeShell(null)
+    vi.unstubAllGlobals()
+  })
+
+  async function submit(wrapper: Awaited<ReturnType<typeof mountAt>>['wrapper'], value: string) {
+    await wrapper.find('textarea, input').setValue(value)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  const button = (wrapper: Awaited<ReturnType<typeof mountAt>>['wrapper'], text: string) =>
+    wrapper.findAll('dialog button').find((b) => b.text() === text)!
+
+  it('asks before using the host a link names, and Cancel changes nothing', async () => {
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, link)
+
+    expect(wrapper.find('dialog').text()).toContain('lib.example')
+    expect(getServerUrl()).toBe('')
+    await button(wrapper, 'Cancel').trigger('click')
+
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(getServerUrl()).toBe('')
+    expect(authApi.redeemInvite).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['saved', () => useServer().save('https://lib.example')],
+    ['built in', () => __setDefaultServer('https://lib.example')],
+  ])('still asks with no session when the link names the %s server', async (_, arrange) => {
+    arrange()
+    useServer().server.value = 'https://lib.example'
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, link)
+
+    expect(wrapper.find('dialog').text()).toContain('lib.example')
+    expect(authApi.redeemInvite).not.toHaveBeenCalled()
+    __setDefaultServer(null)
+  })
+
+  it('connects and redeems on Connect', async () => {
+    vi.mocked(authApi.redeemInvite).mockResolvedValue({ user, session_token: 'lyc_new' })
+    const { wrapper, router } = await mountAt('/sign-in')
+    await submit(wrapper, link)
+    await button(wrapper, 'Connect').trigger('click')
+    await flushPromises()
+
+    expect(getServerUrl()).toBe('https://lib.example')
+    expect(authApi.redeemInvite).toHaveBeenCalledWith('lyc_link', expect.any(String))
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+
+  it('goes back to the previous library when the key is refused', async () => {
+    useServer().save('https://old.example')
+    setSessionToken('lyc_old')
+    vi.mocked(authApi.redeemInvite).mockRejectedValue(new ApiError(401, 'spent'))
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, link)
+    expect(wrapper.find('dialog').text()).toContain('old.example → lib.example')
+    await button(wrapper, 'Connect').trigger('click')
+    await flushPromises()
+
+    expect(getServerUrl()).toBe('https://old.example')
+    expect(getSessionToken()).toBe('lyc_old')
+  })
+
+  it('warns about an unencrypted link', async () => {
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, 'http://192.168.1.10/sign-in?token=lyc_x')
+    expect(wrapper.find('dialog').text()).toContain('not encrypted')
+  })
+
+  it('asks for a server, and makes no request, for a bare key with none saved', async () => {
+    const { wrapper } = await mountAt('/sign-in')
+    await submit(wrapper, 'lyc_bare')
+    expect(wrapper.text()).toContain('Point this app at your library first')
+    expect(authApi.redeemInvite).not.toHaveBeenCalled()
   })
 })

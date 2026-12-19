@@ -9,6 +9,7 @@ import {
   updateDisplayName as renameApi,
   type User,
 } from '@/api/auth'
+import { hasBackend, isNativeShell } from '@/api/base'
 import { inferDeviceLabel } from '@/api/device'
 import {
   getSessionToken,
@@ -81,6 +82,14 @@ export const useAuthStore = defineStore('auth', {
       // doesn't have to import the store back.
       setUnauthorizedHandler((reason) => this.sessionEnded(reason))
 
+      // A native shell with no server has nobody to ask. Asking anyway reaches
+      // its own asset origin, which answers with the app's HTML (LYCM-168).
+      if (!hasBackend()) {
+        this.user = null
+        this.status = 'signedOut'
+        return
+      }
+
       const user = await fetchMe()
       if (user) {
         this.user = user
@@ -100,7 +109,8 @@ export const useAuthStore = defineStore('auth', {
       // this is a silent no-op and we drop to the front door as before. Only
       // attempt it when we hold no token — a stale/expired token is a real
       // sign-out to explain, not a case to paper over with a fresh SSO session.
-      if (!hasStoredSession()) {
+      // Never from the native shell: its requests don't pass the CF edge (LYCM-168).
+      if (!isNativeShell() && !hasStoredSession()) {
         try {
           const sso = await ssoCloudflare()
           if (sso) {

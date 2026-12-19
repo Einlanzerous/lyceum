@@ -165,10 +165,14 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
-// Once the user saves a server, load the shelf from it.
-function onServerSaved(): void {
+// Once the user points the app somewhere, load the shelf from it. Watched rather
+// than emitted: the first-run connection form unmounts the moment the URL is set,
+// and an unmounted component's events go nowhere.
+watch(server, (url) => {
+  if (!url) return
   void store.load()
-}
+  void loadReviewCount()
+})
 
 function onSetFinished(id: number, finished: boolean): void {
   void store.setFinished(id, finished)
@@ -315,7 +319,7 @@ async function onRemove(id: number): Promise<void> {
         Enter the address of your Lyceum server to load your books and sync your place.
       </p>
       <div class="lib__connect">
-        <ServerSettings @saved="onServerSaved" />
+        <ServerSettings />
       </div>
     </div>
 

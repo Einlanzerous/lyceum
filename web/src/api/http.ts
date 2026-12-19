@@ -20,10 +20,8 @@
 // SameSite=Lax, so it could not travel there anyway. Covers in the shell are
 // fetched with the bearer instead (coverSrc.ts).
 
-import { apiUrl, isNativeShell } from './base'
+import { apiUrl, isNativeShell, serverEpoch, TOKEN_KEY } from './base'
 import { readError } from './client'
-
-const TOKEN_KEY = 'lyceum.session_token'
 
 // undefined = not yet read from storage; null = read, none held.
 let tokenCache: string | null | undefined
@@ -104,9 +102,11 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   // credentialed request there is blocked unless the server opts into cookies,
   // which it does not.
   const credentials: RequestCredentials = isNativeShell() ? 'omit' : 'include'
+  const sentTo = serverEpoch()
   const res = await fetch(apiUrl(path), { ...init, headers, credentials })
 
-  if (res.status === 401 && suppressDepth === 0) {
+  // A 401 from the server we have since left says nothing about this session.
+  if (res.status === 401 && suppressDepth === 0 && sentTo === serverEpoch()) {
     // Only a token we *held* can expire. A 401 with no token at all just means
     // the server enforces auth and we were never signed in — the router sends us
     // to the front door rather than claiming a session ended.

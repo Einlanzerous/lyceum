@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // coverSrc reaches for these three seams; mock them so we can drive the native
 // path deterministically without a real backend or browser.
-vi.mock('./base', () => ({ isNativeShell: vi.fn() }))
+vi.mock('./base', () => ({
+  serverEpoch: () => 0,
+  isNativeShell: vi.fn(),
+}))
 vi.mock('./client', () => ({ coverUrl: vi.fn((id: number) => `/books/${id}/cover`) }))
 vi.mock('./http', () => ({ apiFetch: vi.fn() }))
 
