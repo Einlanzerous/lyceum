@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.17.0](https://github.com/Einlanzerous/lyceum/compare/v1.16.0...v1.17.0) (2026-12-19)
+
+
+### Features
+
+* **wails:** sign in to the desktop shell from an invite link (LYCM-168) ([#128](https://github.com/Einlanzerous/lyceum/issues/128)) ([7d39055](https://github.com/Einlanzerous/lyceum/commit/7d39055cda90010aa5dc8b7a8460a233994098fb))
+
+
+### Bug Fixes
+
+* **mobile:** say the server can't be reached instead of spinning (LYCM-172) ([#130](https://github.com/Einlanzerous/lyceum/issues/130)) ([1ac290c](https://github.com/Einlanzerous/lyceum/commit/1ac290c08f2a470c3bbe1993dbaa316ab5ff1f0c))
+* **wails:** let the desktop shell's API calls through CORS (LYCM-168) ([#127](https://github.com/Einlanzerous/lyceum/issues/127)) ([ce64029](https://github.com/Einlanzerous/lyceum/commit/ce64029157be77aebfa4abe6a19ca105defef86a))
+
 ## [1.16.0](https://github.com/Einlanzerous/lyceum/compare/v1.15.0...v1.16.0) (2026-12-07)
 
 
