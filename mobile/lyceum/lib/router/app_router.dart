@@ -19,6 +19,11 @@ import '../features/settings/settings_screen.dart';
 /// An unconfigured app skips it entirely: there is nobody to ask, and the library
 /// screen already shows the connect prompt.
 ///
+/// `retry: null` turns off Riverpod 3's automatic retry (LYCM-172). By default a
+/// failed provider is re-run ten times with backoff and reports loading all the
+/// while, which held the splash for 40 seconds in airplane mode and about three
+/// minutes on a connection that never answers.
+///
 /// A failure here is left as a failure: the router does **not** bounce someone to
 /// a sign-in screen that also can't reach the server. The library renders its own
 /// "Can't reach the library" card instead, which is the truth.
@@ -26,7 +31,7 @@ final authBootstrapProvider = FutureProvider<void>((ref) async {
   final url = ref.watch(serverUrlProvider);
   if (url.isEmpty) return;
   await ref.read(authControllerProvider.notifier).load();
-});
+}, retry: (_, _) => null);
 
 /// The app's root navigator.
 ///

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,12 +7,14 @@ import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../api/api_providers.dart';
+import '../../api/client.dart';
 import '../../api/device.dart';
 import '../../api/server_store.dart';
 import '../../auth/session_store.dart';
 import '../../prefs/reading_font.dart';
 import '../../prefs/theme_controller.dart';
 import '../../theme/lyceum_colors.dart';
+import '../../widgets/unreachable.dart';
 import 'reader_bridge.dart';
 
 /// Full-screen reader. Loads the backend's own epub.js reader page in a
@@ -34,14 +38,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   bool _loading = true;
   String? _error;
 
+  /// The error is that the server could not be reached, not that this book
+  /// would not load.
+  bool _unreachable = false;
+
+  /// A WebView never gives up on a connection that goes quiet, so this does:
+  /// it is restarted by every sign of progress and fires only on silence.
+  static const _stallLimit = Duration(seconds: 30);
+  Timer? _stall;
+  late final LyceumClient _client;
+
   @override
   void initState() {
     super.initState();
-    final client = ref.read(lyceumClientProvider);
+    _client = ref.read(lyceumClientProvider);
     _origin = ref.read(serverUrlProvider);
     _sessionToken = ref.read(sessionTokenProvider);
     _deviceId = ref.read(deviceIdProvider);
-    final readerUrl = client.readerUrl(widget.bookId);
     final dark = ref.read(themeControllerProvider) == LyceumThemeMode.dark;
     final font = ref.read(readingFontProvider);
 
@@ -66,17 +79,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           // injection also installs a hook that routes the SPA's own "Library"
           // pill back to the NATIVE library (see [_injectBridge]).
           onPageStarted: (_) => _injectBridge(dark, font),
+          onProgress: (_) {
+            if (_stall?.isActive ?? false) _watchForStall();
+          },
           onPageFinished: (_) {
             _injectBridge(dark, font); // belt-and-suspenders for next open
+            _stall?.cancel();
             if (mounted) setState(() => _loading = false);
           },
           onWebResourceError: (err) {
             // Ignore sub-resource errors; only surface main-frame failures.
             if (err.isForMainFrame ?? true) {
-              setState(() {
-                _error = err.description;
-                _loading = false;
-              });
+              _fail(err.description, unreachable: _isNetworkError(err));
             }
           },
           onNavigationRequest: (req) {
@@ -114,12 +128,66 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         onMessageReceived: (_) {
           if (mounted) context.go('/');
         },
-      )
-      ..loadRequest(Uri.parse(readerUrl));
+      );
+    _open();
+  }
+
+  /// Ask the server whether it is there, then load the reader page from it.
+  ///
+  /// Asking first is what makes "no signal" answer within the client's timeout,
+  /// and it holds even when the WebView could draw the page from its cache and
+  /// only then find the book out of reach.
+  Future<void> _open() async {
+    bool up;
+    try {
+      up = await _client.ping();
+    } catch (_) {
+      up = false;
+    }
+    if (!mounted) return;
+    if (!up) return _fail(kUnreachableBody, unreachable: true);
+    _watchForStall();
+    await _controller.loadRequest(Uri.parse(_client.readerUrl(widget.bookId)));
+  }
+
+  void _watchForStall() {
+    _stall?.cancel();
+    _stall = Timer(
+      _stallLimit,
+      () => _fail(kUnreachableBody, unreachable: true),
+    );
+  }
+
+  void _fail(String message, {required bool unreachable}) {
+    _stall?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _error = message;
+      _unreachable = unreachable;
+      _loading = false;
+    });
+  }
+
+  bool _isNetworkError(WebResourceError error) =>
+      const {
+        WebResourceErrorType.hostLookup,
+        WebResourceErrorType.connect,
+        WebResourceErrorType.timeout,
+        WebResourceErrorType.io,
+      }.contains(error.errorType) ||
+      error.description.startsWith('net::ERR_');
+
+  void _retry() {
+    setState(() {
+      _error = null;
+      _loading = true;
+    });
+    _open();
   }
 
   @override
   void dispose() {
+    _stall?.cancel();
     // The WebView/epub.js page can flip the Activity into an immersive mode
     // that hides the status bar; restore the normal system bars so the native
     // library/settings screens keep their safe-area insets.
@@ -186,17 +254,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.error_outline, color: lyc.error, size: 32),
+                    Icon(
+                      _unreachable
+                          ? Icons.cloud_off_outlined
+                          : Icons.error_outline,
+                      color: lyc.error,
+                      size: 32,
+                    ),
                     const SizedBox(height: 12),
                     Text(
-                      "This book won't open",
+                      _unreachable ? kUnreachableTitle : "This book won't open",
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 40),
                       child: Text(
-                        _error!,
+                        _unreachable ? kUnreachableBody : _error!,
                         textAlign: TextAlign.center,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
@@ -213,13 +287,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         ),
                         const SizedBox(width: 10),
                         FilledButton(
-                          onPressed: () {
-                            setState(() {
-                              _error = null;
-                              _loading = true;
-                            });
-                            _controller.reload();
-                          },
+                          onPressed: _retry,
                           child: const Text('Retry'),
                         ),
                       ],
