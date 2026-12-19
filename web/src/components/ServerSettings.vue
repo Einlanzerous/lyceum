@@ -5,13 +5,12 @@
 // the app is served by the backend same-origin, so this is never rendered.
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { probeServer } from '@/api/probe'
 import { useAuthStore } from '@/stores/auth'
-import { useServer } from '@/api/useServer'
+import { useServer, withScheme } from '@/api/useServer'
 import { normalizeServerUrl } from '@/api/base'
 import { isPlainEnter } from '@/library/keys'
 
-const { server, switchServer } = useServer()
+const { server, switchServer, testServer, cancelAttempt } = useServer()
 const auth = useAuthStore()
 const router = useRouter()
 const draft = ref(server.value)
@@ -19,8 +18,14 @@ const draft = ref(server.value)
 type Status = { kind: 'ok' | 'error' | 'testing'; message: string }
 const status = ref<Status | null>(null)
 
+// Editing the address abandons whatever was being tried.
+function onInput(): void {
+  cancelAttempt()
+  status.value = null
+}
+
 async function onSave(): Promise<void> {
-  const url = normalizeServerUrl(draft.value)
+  const url = normalizeServerUrl(withScheme(draft.value))
   if (!url) {
     status.value = { kind: 'error', message: 'Enter your server URL.' }
     return
@@ -28,6 +33,7 @@ async function onSave(): Promise<void> {
   status.value = { kind: 'testing', message: 'Contacting server…' }
   const result = await switchServer(url)
   if (!result.ok) {
+    if (result.cancelled) return
     status.value = { kind: 'error', message: result.message }
     return
   }
@@ -40,13 +46,16 @@ async function onSave(): Promise<void> {
 }
 
 async function onTest(): Promise<void> {
-  const url = normalizeServerUrl(draft.value)
+  const url = normalizeServerUrl(withScheme(draft.value))
   if (!url) {
     status.value = { kind: 'error', message: 'Enter your server URL.' }
     return
   }
+  // Show what is being tried, scheme included.
+  draft.value = url
   status.value = { kind: 'testing', message: 'Contacting server…' }
-  const result = await probeServer(url)
+  const result = await testServer(url)
+  if (!result) return
   status.value = { kind: result.ok ? 'ok' : 'error', message: result.message }
 }
 
@@ -75,6 +84,8 @@ const host = computed(() => {
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
+        autocomplete="off"
+        @input="onInput"
         placeholder="https://library.example.com"
         @keydown.enter="isPlainEnter($event) && onSave()"
       />

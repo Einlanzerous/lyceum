@@ -66,16 +66,36 @@ describe('switchServer', () => {
     expect(getSessionToken()).toBe('lyc_old')
   })
 
-  it('refuses a second switch while one is running', async () => {
-    vi.stubGlobal('fetch', vi.fn(up))
+  it('lets a newer switch replace one that is still waiting', async () => {
+    let answerSlow!: (res: Response) => void
+    let slowSignal: AbortSignal | null | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        // Only the first request to the slow server hangs.
+        if (url !== 'https://slow.example/healthz') return up(url)
+        slowSignal = init?.signal
+        return new Promise<Response>((r) => (answerSlow = r))
+      }),
+    )
     const { switchServer } = useServer()
 
-    const first = switchServer('https://new.example')
-    const second = await switchServer('https://other.example')
+    const slow = switchServer('https://slow.example')
+    expect(await switchServer('https://new.example')).toEqual({ ok: true, changed: true })
+    expect(slowSignal?.aborted).toBe(true)
 
-    expect(second.ok).toBe(false)
-    await first
+    // Even an answer that still arrives changes nothing.
+    answerSlow(new Response('{}', { status: 200 }))
+    expect(await slow).toEqual({ ok: false, message: '', cancelled: true })
     expect(getServerUrl()).toBe('https://new.example')
+  })
+
+  it('assumes https for a bare address', async () => {
+    vi.stubGlobal('fetch', vi.fn(up))
+
+    await useServer().switchServer('new.example:8443')
+
+    expect(getServerUrl()).toBe('https://new.example:8443')
   })
 
   it('ignores a 401 that arrives late from the server we left', async () => {
