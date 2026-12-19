@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 
 import '../../api/api_providers.dart';
 import '../../api/models.dart';
 import '../../api/server_store.dart';
 import '../../auth/auth_controller.dart';
 import '../../auth/onboarding.dart';
+import '../../router/app_router.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/breakpoints.dart';
 import '../../widgets/nav_rail.dart';
+import '../../widgets/unreachable.dart';
 import '../auth/scan_onboarding.dart';
 import '../review/review_controller.dart';
 import '../settings/server_settings.dart';
@@ -60,16 +65,12 @@ class LibraryScreen extends ConsumerWidget {
                         ? _ConnectPrompt()
                         : RefreshIndicator(
                             color: lyc.brass,
-                            onRefresh: () => ref
-                                .read(libraryControllerProvider.notifier)
-                                .refresh(),
+                            onRefresh: () => _refresh(ref),
                             child: library.when(
                               loading: () => const _LoadingShelf(),
                               error: (e, _) => _ErrorShelf(
-                                message: '$e',
-                                onRetry: () => ref
-                                    .read(libraryControllerProvider.notifier)
-                                    .refresh(),
+                                message: _errorMessage(e),
+                                onRetry: () => _refresh(ref),
                               ),
                               data: (books) => books.isEmpty
                                   ? const _EmptyShelf()
@@ -87,6 +88,22 @@ class LibraryScreen extends ConsumerWidget {
       ),
     );
   }
+
+  /// Fetch the shelf again, and ask who we are again if the boot never found
+  /// out because the server could not be reached (LYCM-172).
+  Future<void> _refresh(WidgetRef ref) {
+    if (ref.read(authControllerProvider).status == AuthStatus.unknown) {
+      ref.invalidate(authBootstrapProvider);
+    }
+    return ref.read(libraryControllerProvider.notifier).refresh();
+  }
+
+  /// A server that answered with an error gets to say what it was. Anything that
+  /// never got an answer is told in plain words, not as an exception.
+  String _errorMessage(Object error) =>
+      error is TimeoutException || error is http.ClientException
+      ? kUnreachableBody
+      : '$error';
 }
 
 class _TopBar extends ConsumerWidget {
@@ -593,7 +610,7 @@ class _ErrorShelf extends StatelessWidget {
                 Icon(Icons.cloud_off_outlined, size: 32, color: lyc.error),
                 const SizedBox(height: 12),
                 Text(
-                  "Can't reach the library",
+                  kUnreachableTitle,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 6),

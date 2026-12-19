@@ -23,15 +23,19 @@ class LyceumApp extends ConsumerWidget {
     // answer. Without this the shelf would render, fire a dozen requests, and
     // collect a dozen 401s from a device that simply hadn't signed in yet.
     //
-    // Only the *first* resolve is gated, and only while it is loading:
+    // Only the *first* resolve is gated, and only while it is loading. A re-ask
+    // carries the previous value or error, which is how it is told apart:
     //
     //  - A boot that fails (server off, wrong address) falls through to the app,
     //    where the library says so properly.
     //  - Re-asking after the server URL changes must NOT put the splash back up.
     //    Someone editing the address in Settings would be thrown out of the
     //    screen they were typing into and land back on the shelf.
+    final boot = ref.watch(authBootstrapProvider);
     final booting =
-        ref.watch(authBootstrapProvider).isLoading &&
+        boot.isLoading &&
+        !boot.hasValue &&
+        !boot.hasError &&
         ref.watch(authControllerProvider).status == AuthStatus.unknown;
 
     if (booting) {

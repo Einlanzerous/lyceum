@@ -62,6 +62,7 @@ dev_dependencies:
   # brand assets below. Regenerate after changing them with:
   #   dart run flutter_launcher_icons
   flutter_launcher_icons: ^0.14.4
+  webview_flutter_platform_interface: ^2.15.1
 
 # Launcher icon: the bookshelf mark on the dark brand tile (LYCM-143). Both
 # source PNGs are generated from brand/lyceum-logo.svg by `bun run icons` in web/.
