@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ (LYCM-177). The offline store is one person's library data,
+     tied to a session that does not survive a restore. `offline/` is under the
+     app support directory, which is the `file` domain. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="offline/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="offline/" />
+    </device-transfer>
+</data-extraction-rules>

@@ -2,6 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_providers.dart';
 import '../api/models.dart';
+import '../api/server_store.dart';
+import '../offline/offline_providers.dart';
+import '../offline/offline_store.dart';
 import '../prefs/prefs.dart';
 import 'device_label.dart';
 import 'session_store.dart';
@@ -25,10 +28,15 @@ class AuthState {
     this.status = AuthStatus.unknown,
     this.user,
     this.sessionEnded = false,
+    this.server = '',
   });
 
   final AuthStatus status;
   final Account? user;
+
+  /// The server [user] is an account on. What is kept on the device is keyed by
+  /// both, and the address can change before the account does.
+  final String server;
 
   /// A session this device was *using* stopped resolving. Drives the "you've been
   /// signed out" sheet, and is cleared once that sheet is dismissed.
@@ -50,6 +58,7 @@ class AuthState {
     bool? sessionEnded,
     bool clearUser = false,
   }) => AuthState(
+    server: server,
     status: status ?? this.status,
     user: clearUser ? null : (user ?? this.user),
     sessionEnded: sessionEnded ?? this.sessionEnded,
@@ -58,8 +67,42 @@ class AuthState {
 
 /// Who this device is signed in as, and whether the server even asks.
 class AuthController extends Notifier<AuthState> {
+  /// With a session held and an account cached for it, the app starts signed
+  /// in without waiting to be told (LYCM-177). [load] still asks, behind.
   @override
-  AuthState build() => const AuthState();
+  AuthState build() {
+    final root = ref.read(offlineRootProvider);
+    if (root == null) return const AuthState();
+    final url = ref.read(serverUrlProvider);
+    final store = OfflineStore.unlocked(
+      root,
+      url,
+      ref.read(sessionTokenProvider),
+    );
+    final user = store?.readAccount();
+    return user == null ? const AuthState() : _signedIn(user, url);
+  }
+
+  AuthState _signedIn(Account user, String server) =>
+      AuthState(status: AuthStatus.signedIn, user: user, server: server);
+
+  /// Keep the account the server just named, and let this token open its cache.
+  void _remember(Account user) {
+    final root = ref.read(offlineRootProvider);
+    if (root == null) return;
+    OfflineStore(
+      root: root,
+      serverUrl: ref.read(serverUrlProvider),
+      userId: user.id,
+    ).unlock(user, ref.read(sessionTokenProvider));
+  }
+
+  /// A session stopped working: what is cached stays, unopenable.
+  void _lock() {
+    final root = ref.read(offlineRootProvider);
+    if (root == null) return;
+    OfflineStore.lock(root, ref.read(serverUrlProvider));
+  }
 
   /// Resolve the session at boot.
   ///
@@ -78,10 +121,24 @@ class AuthController extends Notifier<AuthState> {
     final client = ref.read(lyceumClientProvider);
     final auth = ref.read(authClientProvider);
 
+    final url = ref.read(serverUrlProvider);
+    final token = ref.read(sessionTokenProvider);
+    final wasSignedIn = state.isSignedIn && state.server == url;
+
     // Suppressed: a 401 here is the answer to a question, not a session ending.
     final me = await auth.suppressUnauthorized(client.fetchMe);
 
+    // Signed in, out or elsewhere while this was in flight: the answer is
+    // about a session that is no longer the one in use.
+    if (ref.read(serverUrlProvider) != url ||
+        ref.read(sessionTokenProvider) != token) {
+      return;
+    }
+
     if (me == null) {
+      // Booted from the cache and the server says no: a session ended.
+      if (wasSignedIn) return unauthorized(hadToken: token.isNotEmpty);
+      _lock();
       // The token we were holding (if any) is dead — the server just said so.
       // Keeping it would leave "signed out" and "holds a credential" both true at
       // once, and [enforcedProvider] reads exactly that distinction.
@@ -89,7 +146,8 @@ class AuthController extends Notifier<AuthState> {
       state = const AuthState(status: AuthStatus.signedOut);
       return;
     }
-    state = AuthState(status: AuthStatus.signedIn, user: me);
+    _remember(me);
+    state = _signedIn(me, url);
     await adoptLegacyName();
   }
 
@@ -109,7 +167,8 @@ class AuthController extends Notifier<AuthState> {
     );
 
     await ref.read(sessionTokenProvider.notifier).set(result.sessionToken);
-    state = AuthState(status: AuthStatus.signedIn, user: result.user);
+    _remember(result.user);
+    state = _signedIn(result.user, ref.read(serverUrlProvider));
     await adoptLegacyName();
   }
 
@@ -129,7 +188,8 @@ class AuthController extends Notifier<AuthState> {
     );
 
     await ref.read(sessionTokenProvider.notifier).set(result.sessionToken);
-    state = AuthState(status: AuthStatus.signedIn, user: result.user);
+    _remember(result.user);
+    state = _signedIn(result.user, ref.read(serverUrlProvider));
     await adoptLegacyName();
   }
 
@@ -146,9 +206,16 @@ class AuthController extends Notifier<AuthState> {
   /// Sign out would be a jump scare, not information.
   Future<void> signOut() async {
     final auth = ref.read(authClientProvider);
+    // An explicit sign-out deletes what is kept here, after one try at sending
+    // what is still queued (LYCM-177).
+    // (Asked through the controller: the store provider watches this one.)
+    final offline = ref.read(offlineControllerProvider);
+    final store = offline.sync?.store;
+    await offline.flushBeforeLeaving();
     try {
       await auth.suppressUnauthorized(ref.read(lyceumClientProvider).signOut);
     } finally {
+      store?.wipe();
       await ref.read(sessionTokenProvider.notifier).clear();
       state = const AuthState(status: AuthStatus.signedOut);
     }
@@ -158,6 +225,7 @@ class AuthController extends Notifier<AuthState> {
   /// person to every device they sign in on.
   Future<void> rename(String name) async {
     final user = await ref.read(lyceumClientProvider).updateDisplayName(name);
+    _remember(user);
     state = state.copyWith(user: user);
   }
 
@@ -180,6 +248,7 @@ class AuthController extends Notifier<AuthState> {
   /// render produces (one per cover) is handled exactly once.
   Future<void> unauthorized({required bool hadToken}) async {
     if (state.status == AuthStatus.signedOut) return;
+    _lock();
     await ref.read(sessionTokenProvider.notifier).clear();
     state = AuthState(status: AuthStatus.signedOut, sessionEnded: hadToken);
   }

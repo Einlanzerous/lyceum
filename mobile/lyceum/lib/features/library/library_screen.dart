@@ -92,7 +92,10 @@ class LibraryScreen extends ConsumerWidget {
   /// Fetch the shelf again, and ask who we are again if the boot never found
   /// out because the server could not be reached (LYCM-172).
   Future<void> _refresh(WidgetRef ref) {
-    if (ref.read(authControllerProvider).status == AuthStatus.unknown) {
+    // Also after a boot from the cache whose check never got an answer.
+    if (ref.read(authControllerProvider).status == AuthStatus.unknown ||
+        (ref.exists(authBootstrapProvider) &&
+            ref.read(authBootstrapProvider).hasError)) {
       ref.invalidate(authBootstrapProvider);
     }
     return ref.read(libraryControllerProvider.notifier).refresh();
