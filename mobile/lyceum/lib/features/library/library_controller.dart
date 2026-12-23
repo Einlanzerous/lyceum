@@ -43,8 +43,15 @@ class LibraryController extends AsyncNotifier<List<Book>> {
     // A failed refresh keeps a shelf that is kept on the device anyway.
     if (state is AsyncData && _openStore != null) return reload();
     state = const AsyncLoading();
-    state = await AsyncValue.guard(_fetch);
+    final asked = _source;
+    final answer = await AsyncValue.guard(_fetch);
+    if (ref.mounted && asked == _source) state = answer;
   }
+
+  /// Which server and whose shelf a request was made for. The provider
+  /// rebuilds when either moves, and an older answer must not land on top.
+  (Object, Object?) get _source =>
+      (ref.read(lyceumClientProvider), ref.read(shelfStoreProvider));
 
   /// Re-fetch the shelf without going through the loading state, so nothing on
   /// screen is torn down. Used when coming back from the reader on the unfolded
@@ -52,9 +59,10 @@ class LibraryController extends AsyncNotifier<List<Book>> {
   /// fetch leaves the shelf as it was.
   Future<void> reload() async {
     if (!ref.mounted || state.asData == null) return;
+    final asked = _source;
     try {
       final books = await _fetch();
-      if (!ref.mounted) return;
+      if (!ref.mounted || asked != _source) return;
       _stale = false;
       state = AsyncData(books);
     } catch (_) {

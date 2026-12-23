@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
@@ -139,6 +140,53 @@ void main() {
     await sync(isCurrent: () => false).flush();
     expect(server.requests, isEmpty);
     expect(store.hasUnsent, isTrue);
+  });
+
+  group('answers that are already old', () {
+    bool readOnShelf() => store.readLibrary()!.first.finished;
+
+    test('a mark sent while the shelf was on the wire survives it', () async {
+      final hold = server.holds['GET /library'] = Completer<void>();
+      final fetch = sync().fetchShelf();
+      await pumpEventQueue();
+      await sync().markFinished(1, true);
+      hold.complete();
+
+      expect((await fetch).first.finished, isTrue);
+      expect(readOnShelf(), isTrue);
+    });
+
+    test('a book removed meanwhile stays removed', () async {
+      await sync().fetchShelf();
+      final hold = server.holds['GET /library'] = Completer<void>();
+      final fetch = sync().fetchShelf();
+      await pumpEventQueue();
+      server.books.remove(2);
+      store.removeBook(2);
+      hold.complete();
+
+      expect((await fetch).map((b) => b.id), [1]);
+      expect(store.readLibrary()!.map((b) => b.id), [1]);
+    });
+
+    test('a turn made while resume points refresh is not outranked', () async {
+      server.positions['1/1'] = {
+        'book_id': 1,
+        'device_id': 'tablet',
+        'cfi': 'OLD',
+        'progress': 0.1,
+        'updated_at': '2026-05-01T00:00:00Z',
+      };
+      final books = await sync().fetchShelf();
+      final hold = server.holds['GET /sync'] = Completer<void>();
+      final refresh = sync().refreshResumePoints(books);
+      await pumpEventQueue();
+      turn(1, cfi: 'NEW');
+      hold.complete();
+      await refresh;
+
+      expect(store.positions()[1]!.latest!.cfi, 'NEW');
+    });
   });
 
   group('resume', () {

@@ -31,6 +31,10 @@ class FakeServer {
   final requests = <String>[];
   final puts = <Map<String, Object?>>[];
 
+  /// Holds a request's answer back after the server has worked it out, keyed
+  /// by `METHOD path` (and host, if given as `host METHOD path`).
+  final holds = <String, Completer<void>>{};
+
   bool down = false;
 
   /// Answer nothing at all.
@@ -54,6 +58,13 @@ class FakeServer {
   );
 
   Future<http.Response> handle(http.Request req) async {
+    final response = await _answer(req);
+    final what = '${req.method} ${req.url.path}';
+    await (holds.remove('${req.url.host} $what') ?? holds.remove(what))?.future;
+    return response;
+  }
+
+  Future<http.Response> _answer(http.Request req) async {
     final path = req.url.path;
     requests.add('${req.method} $path');
     if (down) throw http.ClientException('Connection refused', req.url);
@@ -67,13 +78,17 @@ class FakeServer {
       'Bearer ',
       '',
     );
-    final user = tokens[token];
+    // `other.test` is a library with auth off.
+    final user = tokens[token] ?? (req.url.host == 'other.test' ? 1 : null);
     if (user == null) return http.Response('unauthorized', 401);
     if (req.method != 'GET' && failWritesWith != null) {
       return http.Response('nope', failWritesWith!);
     }
 
     final segments = req.url.pathSegments;
+    if (path == '/auth/me' && req.method == 'PATCH') {
+      return _json({'id': user, 'display_name': 'Renamed', 'is_owner': true});
+    }
     if (path == '/auth/me') {
       return _json({
         'id': user,

@@ -187,6 +187,7 @@ class OfflineSync {
     Duration budget = resumeBudget,
   }) async {
     Position? answer;
+    final turn = store.positions()[bookId]?.turn;
     try {
       answer = await () async {
         await flush(only: bookId);
@@ -197,7 +198,7 @@ class OfflineSync {
     }
     // "No position" from a server only differs from what the device knows when
     // the device holds something the server never got, so both fall through.
-    if (answer == null || !_isCurrent()) {
+    if (answer == null || !_isCurrent() || _turnedSince(bookId, turn)) {
       return store.positions()[bookId]?.latest;
     }
     store.saveServerPosition(
@@ -212,12 +213,25 @@ class OfflineSync {
   // --- Shelf, resume cache and covers ------------------------------------------
 
   /// `GET /library`, kept for next time.
+  ///
+  /// An answer the shelf was edited underneath (a mark sent, a book removed
+  /// while it was on the wire) is older than what is on screen, so it is asked
+  /// again; if that keeps happening the cached shelf, which has the edits,
+  /// stands.
   Future<List<Book>> fetchShelf() async {
-    final body = await client.fetchLibraryJson();
-    final books = LyceumClient.parseBooks(body);
-    if (!_isCurrent()) return books;
-    store.saveLibrary(body);
-    return store.overlayFinished(books);
+    for (var attempt = 1; ; attempt++) {
+      final stamp = store.shelfStamp;
+      final body = await client.fetchLibraryJson();
+      final books = LyceumClient.parseBooks(body);
+      if (!_isCurrent()) return books;
+      if (store.shelfStamp == stamp) {
+        store.saveLibrary(body);
+        return store.overlayFinished(books);
+      }
+      if (attempt == 3) {
+        return store.readLibrary() ?? store.overlayFinished(books);
+      }
+    }
   }
 
   /// Cache the server's resume point for every book the shelf says has moved.
@@ -228,11 +242,14 @@ class OfflineSync {
       if (readAt == null || known[b.id]?.server?.readAt == readAt) continue;
       // With a turn still unsent, the server's answer is older news than what
       // this device already holds.
-      if (known[b.id]?.turn?.unsent ?? false) continue;
+      final turn = known[b.id]?.turn;
+      if (turn?.unsent ?? false) continue;
       if (!_isCurrent()) return;
       try {
         final pos = await client.getPosition(b.id);
         if (pos == null || !_isCurrent()) continue;
+        // Nor if a page was turned while this was being asked.
+        if (_turnedSince(b.id, turn)) continue;
         store.saveServerPosition(
           b.id,
           cfi: pos.cfi,
@@ -247,6 +264,9 @@ class OfflineSync {
       }
     }
   }
+
+  bool _turnedSince(int bookId, KnownPosition? before) =>
+      store.positions()[bookId]?.turn?.learnedAt != before?.learnedAt;
 
   /// Ask whether each cached cover changed; a cover can be replaced under the
   /// same id. True if any did.

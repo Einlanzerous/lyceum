@@ -11,6 +11,7 @@
 ///           library.json          <- the last good GET /library, verbatim
 ///           positions.json
 ///           finished.json         <- marks not yet sent
+///           changed               <- stamped when the shelf is edited here
 ///           covers/<id>, <id>.stamp
 ///           books/<id>.*          <- written by LYCM-178/179
 ///
@@ -329,6 +330,7 @@ class OfflineStore {
         if (f.path.split('/').last.split('.').first == '$id') _delete(f);
       }
     }
+    _touchShelf();
     dropPosition(id);
     dropFinished(id);
     _editLibrary((list) => list.removeWhere((e) => e['id'] == id));
@@ -341,6 +343,23 @@ class OfflineStore {
     change(list);
     _writeString(_file('library.json'), jsonEncode(list));
   }
+
+  /// Moves whenever this device edits the shelf itself (a mark the server
+  /// took, a book removed). A `GET /library` asked before such an edit may not
+  /// know about it, and must not be written over it.
+  String get shelfStamp {
+    try {
+      final f = _file('changed');
+      return f.existsSync() ? f.readAsStringSync() : '';
+    } on FileSystemException {
+      return '';
+    }
+  }
+
+  void _touchShelf() => _writeString(
+    _file('changed'),
+    '${_clock().microsecondsSinceEpoch}-${_serial++}',
+  );
 
   // --- Positions ---------------------------------------------------------------
 
@@ -469,6 +488,7 @@ class OfflineStore {
 
   /// The server took [sent]: the cached shelf now says so too.
   void settleFinished(int bookId, FinishedMark sent) {
+    _touchShelf();
     _editLibrary((list) {
       for (final e in list) {
         if (e['id'] == bookId) e['finished'] = sent.finished;

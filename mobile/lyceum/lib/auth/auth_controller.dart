@@ -224,7 +224,15 @@ class AuthController extends Notifier<AuthState> {
   /// `PATCH /auth/me`. The name lives on the server now, so it follows the
   /// person to every device they sign in on.
   Future<void> rename(String name) async {
+    final url = ref.read(serverUrlProvider);
+    final token = ref.read(sessionTokenProvider);
     final user = await ref.read(lyceumClientProvider).updateDisplayName(name);
+    // Signed out or moved while this was in flight: keeping the answer would
+    // bring back the store that sign-out just deleted.
+    if (ref.read(serverUrlProvider) != url ||
+        ref.read(sessionTokenProvider) != token) {
+      return;
+    }
     _remember(user);
     state = state.copyWith(user: user);
   }

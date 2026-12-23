@@ -1,4 +1,5 @@
 // The whole app against a fake server, with a store on disk (LYCM-177).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -233,6 +234,43 @@ void main() {
 
     expect(server.puts, hasLength(1));
     expect(mine.directory.existsSync(), isFalse);
+  });
+
+  _appTest('a rename that lands after sign-out keeps nothing', (tester) async {
+    await _start(tester);
+    final mine = _storeOnDisk('tok-ada')!;
+    final hold = server.holds['PATCH /auth/me'] = Completer<void>();
+    unawaited(app.read(authControllerProvider.notifier).rename('Renamed'));
+    await _wait(tester, 1);
+    await app.read(authControllerProvider.notifier).signOut();
+    hold.complete();
+    await _wait(tester, 2);
+
+    expect(mine.directory.existsSync(), isFalse);
+    expect(_storeOnDisk(''), isNull);
+    expect(app.read(authControllerProvider).status, AuthStatus.signedOut);
+  });
+
+  _appTest('the old server\'s shelf never lands on the new one', (
+    tester,
+  ) async {
+    await _start(tester);
+    final hold = server.holds['lib.test GET /library'] = Completer<void>();
+    unawaited(app.read(libraryControllerProvider.notifier).reload());
+    await _wait(tester, 1);
+
+    final before = Map.of(server.books);
+    server.books
+      ..clear()
+      ..[9] = {'id': 9, 'title': 'Solaris', 'author': 'Lem'};
+    unawaited(app.read(serverUrlProvider.notifier).set('http://other.test'));
+    await _wait(tester, 5);
+    server.books.addAll(before);
+    hold.complete();
+    await _wait(tester, 2);
+
+    final shown = app.read(libraryControllerProvider).value ?? const [];
+    expect(shown.map((b) => b.id), [9]);
   });
 
   _appTest('a book removed from the phone leaves the cache at once', (
