@@ -1,13 +1,13 @@
 /// What moves between the server and the [OfflineStore]: the outbox, the resume
 /// lookup, and keeping the cached shelf and covers current (LYCM-177).
 ///
-/// Plain Dart, like the store, so it can be tested against a fake server and
+/// No widgets and no Riverpod, so it can be tested against a fake server and
 /// used outside the widget tree.
 library;
 
 import 'dart:async';
-import 'dart:developer' as developer;
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
 import '../api/client.dart';
@@ -28,7 +28,8 @@ class FlushReport {
 
 enum _Verdict { sent, drop, keep, stop }
 
-void _log(String message) => developer.log(message, name: 'lyceum.offline');
+/// Counts and statuses only: no tokens, no titles.
+void _log(String message) => debugPrint('[lyceum-offline] $message');
 
 /// A successful answer that is a picture, not a sign-in or error page.
 bool isImage(http.Response r) =>
