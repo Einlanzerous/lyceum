@@ -1,35 +1,73 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_providers.dart';
 import '../../api/models.dart';
 import '../../api/server_store.dart';
+import '../../offline/offline_providers.dart';
+import '../../offline/offline_store.dart';
 
 /// Loads and refreshes the digital shelf. Rebuilds automatically when the
 /// server URL changes (via [lyceumClientProvider]). Books are added on the
 /// server via its ingestion pipeline, so there is no in-app upload.
 class LibraryController extends AsyncNotifier<List<Book>> {
+  /// The last fetch failed and what is on screen is the cached shelf.
+  bool _stale = false;
+  bool get isStale => _stale;
+
+  /// With a shelf kept on the device it is shown at once and refreshed behind
+  /// (LYCM-177).
   @override
-  Future<List<Book>> build() async {
+  FutureOr<List<Book>> build() {
+    _stale = false;
     if (!ref.watch(hasBackendProvider)) return const [];
-    return ref.watch(lyceumClientProvider).listLibrary();
+    ref.watch(lyceumClientProvider);
+    ref.watch(shelfStoreProvider);
+    final cached = _openStore?.readLibrary();
+    if (cached == null) return _fetch();
+    Future.microtask(reload);
+    return cached;
   }
 
-  Future<void> refresh() async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(
-      () => ref.read(lyceumClientProvider).listLibrary(),
-    );
+  /// The store behind the shelf, only while the session still opens it.
+  OfflineStore? get _openStore {
+    final store = ref.read(shelfStoreProvider);
+    return store == ref.read(offlineStoreProvider) ? store : null;
   }
+
+  Future<List<Book>> _fetch() =>
+      ref.read(offlineControllerProvider).fetchShelf();
+
+  Future<void> refresh() async {
+    // A failed refresh keeps a shelf that is kept on the device anyway.
+    if (state is AsyncData && _openStore != null) return reload();
+    state = const AsyncLoading();
+    final asked = _source;
+    final answer = await AsyncValue.guard(_fetch);
+    if (ref.mounted && asked == _source) state = answer;
+  }
+
+  /// Which server and whose shelf a request was made for. The provider
+  /// rebuilds when either moves, and an older answer must not land on top.
+  (Object, Object?) get _source =>
+      (ref.read(lyceumClientProvider), ref.read(shelfStoreProvider));
 
   /// Re-fetch the shelf without going through the loading state, so nothing on
   /// screen is torn down. Used when coming back from the reader on the unfolded
   /// layout, where the detail pane should show the progress just made. A failed
   /// fetch leaves the shelf as it was.
   Future<void> reload() async {
-    if (state.asData == null) return;
+    if (!ref.mounted || state.asData == null) return;
+    final asked = _source;
     try {
-      state = AsyncData(await ref.read(lyceumClientProvider).listLibrary());
-    } catch (_) {}
+      final books = await _fetch();
+      if (!ref.mounted || asked != _source) return;
+      _stale = false;
+      state = AsyncData(books);
+    } catch (_) {
+      _stale = true;
+    }
   }
 
   /// Mark a book read/unread, updating the shelf optimistically and rolling back
@@ -42,6 +80,17 @@ class LibraryController extends AsyncNotifier<List<Book>> {
         if (b.id == bookId) b.copyWith(finished: value) else b,
     ];
     state = AsyncData(patched(finished));
+    // With a store the mark is queued first, and only a refusal that will never
+    // change undoes it (LYCM-177).
+    final sync = ref.read(offlineControllerProvider).sync;
+    if (sync != null) {
+      if (await sync.markFinished(bookId, finished)) {
+        state = AsyncData(patched(!finished));
+      } else {
+        unawaited(ref.read(offlineControllerProvider).flush());
+      }
+      return;
+    }
     try {
       await ref.read(lyceumClientProvider).setBookFinished(bookId, finished);
     } catch (_) {
@@ -65,6 +114,7 @@ class LibraryController extends AsyncNotifier<List<Book>> {
     ]);
     try {
       await ref.read(lyceumClientProvider).deleteBook(bookId);
+      ref.read(offlineStoreProvider)?.removeBook(bookId);
     } catch (_) {
       // Restore just this book, into whatever the shelf looks like now — a
       // refresh or another removal may have landed while the request was in

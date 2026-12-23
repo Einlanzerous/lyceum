@@ -11,6 +11,7 @@ import '../../api/client.dart';
 import '../../api/device.dart';
 import '../../api/server_store.dart';
 import '../../auth/session_store.dart';
+import '../../offline/offline_providers.dart';
 import '../../prefs/reading_font.dart';
 import '../../prefs/theme_controller.dart';
 import '../../theme/lyceum_colors.dart';
@@ -47,11 +48,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   static const _stallLimit = Duration(seconds: 30);
   Timer? _stall;
   late final LyceumClient _client;
+  late final OfflineController _offline;
 
   @override
   void initState() {
     super.initState();
     _client = ref.read(lyceumClientProvider);
+    _offline = ref.read(offlineControllerProvider);
     _origin = ref.read(serverUrlProvider);
     _sessionToken = ref.read(sessionTokenProvider);
     _deviceId = ref.read(deviceIdProvider);
@@ -188,6 +191,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   @override
   void dispose() {
     _stall?.cancel();
+    // Leaving the reader is one of the moments the queue goes (LYCM-177).
+    Future.microtask(_offline.flush);
     // The WebView/epub.js page can flip the Activity into an immersive mode
     // that hides the status bar; restore the normal system bars so the native
     // library/settings screens keep their safe-area insets.

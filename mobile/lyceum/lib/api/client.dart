@@ -277,14 +277,28 @@ class LyceumClient {
   }
 
   /// `GET /library` — the digital shelf.
-  Future<List<Book>> listLibrary() async {
+  Future<List<Book>> listLibrary() async =>
+      parseBooks(await fetchLibraryJson());
+
+  /// `GET /library` as the server sent it, so it can be kept on the device.
+  Future<String> fetchLibraryJson() async {
     final r = await _http.get(_uri('/library')).timeout(timeout);
     if (r.statusCode != 200) _throw(r);
-    final data = jsonDecode(r.body) as List<dynamic>;
-    return data
-        .map((e) => Book.fromJson(e as Map<String, dynamic>))
-        .toList(growable: false);
+    return r.body;
   }
+
+  static List<Book> parseBooks(String body) => (jsonDecode(body) as List)
+      .map((e) => Book.fromJson(e as Map<String, dynamic>))
+      .toList(growable: false);
+
+  /// `GET /books/{id}/cover`, conditional when [ifModifiedSince] is given. The
+  /// whole response comes back: a 304 is an answer, not a failure.
+  Future<http.Response> fetchCover(int id, {String? ifModifiedSince}) => _http
+      .get(
+        _uri('/books/$id/cover'),
+        headers: {'If-Modified-Since': ?ifModifiedSince},
+      )
+      .timeout(timeout);
 
   /// `POST /upload` — multipart, field name `file`. A 409 means the book is
   /// already on the shelf, or is a different file of one that is (LYCM-113);

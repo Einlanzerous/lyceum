@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/auth_controller.dart';
+import 'features/library/library_controller.dart';
+import 'offline/offline_providers.dart';
 import 'prefs/theme_controller.dart';
 import 'router/app_router.dart';
 import 'theme/lyceum_colors.dart';
@@ -77,6 +79,37 @@ class _SessionGate extends ConsumerStatefulWidget {
 
 class _SessionGateState extends ConsumerState<_SessionGate> {
   bool _showing = false;
+
+  late final AppLifecycleListener _lifecycle;
+
+  /// The queue goes on start (once there is someone to send it as), on every
+  /// return to the app, and on a backoff timer in between (LYCM-177).
+  @override
+  void initState() {
+    super.initState();
+    final offline = ref.read(offlineControllerProvider);
+    _lifecycle = AppLifecycleListener(
+      onPause: offline.pause,
+      onResume: () {
+        offline.resume();
+        if (ref.exists(libraryControllerProvider) &&
+            ref.read(libraryControllerProvider.notifier).isStale) {
+          ref.read(libraryControllerProvider.notifier).reload();
+        }
+      },
+    );
+    if (ref.read(offlineRootProvider) != null) {
+      ref.listenManual(offlineStoreProvider, (_, store) {
+        if (store != null) Future.microtask(offline.flush);
+      }, fireImmediately: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

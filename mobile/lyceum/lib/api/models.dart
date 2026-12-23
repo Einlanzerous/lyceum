@@ -176,6 +176,13 @@ class Account {
     return (name.isNotEmpty ? name[0] : 'R').toUpperCase();
   }
 
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'email': email,
+    'display_name': displayName,
+    'is_owner': isOwner,
+  };
+
   factory Account.fromJson(Map<String, dynamic> json) => Account(
     id: (json['id'] as num).toInt(),
     email: (json['email'] as String?) ?? '',

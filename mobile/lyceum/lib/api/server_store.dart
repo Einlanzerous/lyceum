@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/session_store.dart';
+import '../offline/offline_providers.dart';
 import '../prefs/prefs.dart';
 
 /// Trim and strip trailing slashes — identical to the web
@@ -50,6 +51,10 @@ class ServerUrlController extends Notifier<String> {
   Future<void> set(String url) async {
     final normalized = normalizeServerUrl(url);
     if (normalized == state) return; // re-saving the same address is a no-op
+
+    // One last send to the library being left, while its credential is still
+    // held, then what this device kept for it goes (LYCM-177).
+    await ref.read(offlineControllerProvider).leaveServer(state);
 
     final prefs = ref.read(prefsProvider);
     if (normalized.isEmpty) {
