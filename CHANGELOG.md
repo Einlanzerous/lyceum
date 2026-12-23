@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.0](https://github.com/Einlanzerous/lyceum/compare/v1.17.0...v1.18.0) (2026-12-23)
+
+
+### Features
+
+* **mobile:** cached shelf, session and offline queue on Android (LYCM-177) ([#131](https://github.com/Einlanzerous/lyceum/issues/131)) ([417625f](https://github.com/Einlanzerous/lyceum/commit/417625f5c3dbe31bdc486a8d6062ad3f324b46ac))
+
 ## [1.17.0](https://github.com/Einlanzerous/lyceum/compare/v1.16.0...v1.17.0) (2026-12-19)
 
 
