@@ -508,8 +508,9 @@ class OfflineStore {
     if (all.remove(bookId) != null) _writeFinished(all);
   }
 
-  bool get hasUnsent =>
-      pendingFinished().isNotEmpty ||
+  bool get hasUnsent => pendingFinished().isNotEmpty || hasUnsentTurns;
+
+  bool get hasUnsentTurns =>
       positions().values.any((p) => p.turn?.unsent ?? false);
 
   // --- Covers ------------------------------------------------------------------
