@@ -5,16 +5,20 @@ name: mobile
 on:
   # The store-build guard below reads the release workflow, so a change to it —
   # adding the very --dart-define this exists to prevent, say — has to bring the
-  # guard with it. (Spelled out twice: Actions' parser has no YAML anchors.)
+  # guard with it. web/** is here because the app ships the web reader inside it
+  # (LYCM-178): a reader change is an app change. (Spelled out twice: Actions'
+  # parser has no YAML anchors.)
   pull_request:
     paths:
       - "mobile/lyceum/**"
+      - "web/**"
       - ".github/workflows/mobile.yml"
       - ".github/workflows/mobile-release.yml"
   push:
     branches: [main]
     paths:
       - "mobile/lyceum/**"
+      - "web/**"
       - ".github/workflows/mobile.yml"
       - ".github/workflows/mobile-release.yml"
 
@@ -38,6 +42,15 @@ jobs:
           flutter-version: "3.44.2"
           channel: stable
           cache: true
+      # The reader page is built from web/ into the app's assets (LYCM-178).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14" # as web.yml pins it
+      - name: Build the bundled reader
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build:embedded
       - name: Resolve deps
         run: flutter pub get
       # Keeps the tree dart-format clean. It drifted once, and the cost lands on

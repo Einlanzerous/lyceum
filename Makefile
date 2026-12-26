@@ -14,7 +14,7 @@ include .env
 export
 endif
 
-.PHONY: build build-web build-web-native release run dev check-env web-deps test lint vet tidy wails-windows
+.PHONY: build build-web build-web-native build-web-embedded release run dev check-env web-deps test lint vet tidy wails-windows
 
 build:
 	go build -o bin/$(BINARY) ./cmd/lyceum
@@ -29,6 +29,11 @@ build-web:
 # instead of same-origin). Consumed by the Wails desktop wrapper (LYCM-300).
 build-web-native:
 	cd $(WEB_DIR) && $(BUN) install --frozen-lockfile && $(BUN) run build:native
+
+# Build the reader the Android app ships (LYCM-178) into
+# mobile/lyceum/assets/reader. Run it before `flutter build` or `flutter run`.
+build-web-embedded:
+	cd $(WEB_DIR) && $(BUN) install --frozen-lockfile && $(BUN) run build:embedded
 
 # Production single binary: real SPA bundle embedded into the Go server.
 release: build-web build

@@ -6,40 +6,23 @@ import '../../prefs/reading_font.dart';
 
 /// The script the reader WebView is bootstrapped with (LYCM-804).
 ///
-/// The page inside that WebView **is the web SPA**, served by the backend, and it
-/// makes its own same-origin `fetch` calls — a bearer token held in Dart never
-/// reaches it. But the SPA reads its session from exactly
-/// `localStorage['lyceum.session_token']` (`web/src/api/http.ts`), and that is a
-/// store we can write. So the reader authenticates itself with one `setItem`: no
-/// cookie juggling, no second sign-in, no new backend surface.
+/// The page inside that WebView **is the web SPA**, and it reads its settings
+/// from its own localStorage, which is a store we can write. It gets no session:
+/// the loopback server that feeds it (LYCM-178) speaks to nobody else, and the
+/// credential stays in Dart.
 ///
-/// The **device id** rides along in the same pass. Without it an Android install
-/// has *two* — the native one in SharedPreferences and a separate one the SPA
-/// generates for itself inside the WebView — so one phone would occupy two rows
-/// in "your devices" and split its reading positions across both.
+/// The **device id** rides along. Without it the SPA would generate one of its
+/// own in here, a second id for the same phone.
 ///
 /// Pure and separate from the widget so the exact JS can be asserted on. It runs
-/// against a live library holding somebody's only credential, in a WebView that
-/// cannot be reached from a unit test — the rest of the reader gets to be a
-/// widget; this gets to be a function.
+/// in a WebView that cannot be reached from a unit test — the rest of the reader
+/// gets to be a widget; this gets to be a function.
 String readerBootstrapScript({
-  required String sessionToken,
   required String deviceId,
   required bool dark,
   required ReadingFont font,
 }) {
-  // With no session (an auth-off server) the key is *removed* rather than left
-  // alone: a token from a previously-configured server would otherwise sit in
-  // here forever, presenting a stale credential to a library that never asked
-  // for one.
-  //
-  // jsonEncode, not interpolation. These land inside JS string literals, and a
-  // credential is the last thing anyone should hand-quote.
-  final session = sessionToken.isEmpty
-      ? 'localStorage.removeItem(${jsonEncode(kSessionTokenKey)});'
-      : 'localStorage.setItem(${jsonEncode(kSessionTokenKey)},'
-            '${jsonEncode(sessionToken)});';
-
+  // jsonEncode, not interpolation: these land inside JS string literals.
   return
   // 0) Surface anything the page throws. The reader is a WebView of the SPA, and
   //    a rejected promise in there is otherwise a silent spinner that never ends
@@ -47,10 +30,10 @@ String readerBootstrapScript({
   'window.addEventListener("unhandledrejection",function(e){try{var r=e.reason||{};'
       'console.error("[reader] unhandled: "+(r.message||String(r))+(r.status?" (status "+r.status+")":""));'
       '}catch(_){}});'
-      // 1) Session, device id, theme and font into the page's localStorage — all
+      // 1) Device id, theme and font into the page's localStorage — all
       //    before the SPA's deferred module script boots and reads them.
       'try{'
-      '$session'
+      'localStorage.removeItem(${jsonEncode(kSessionTokenKey)});'
       'localStorage.setItem(${jsonEncode(kDeviceIdKey)},${jsonEncode(deviceId)});'
       'localStorage.setItem("lyceum.theme",${jsonEncode(dark ? 'dark' : 'light')});'
       'localStorage.setItem("lyceum.readingFont",${jsonEncode(font.name)});'

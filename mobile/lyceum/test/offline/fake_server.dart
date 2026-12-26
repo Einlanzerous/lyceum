@@ -48,7 +48,83 @@ class FakeServer {
 
   String coverStamp = 'Mon, 01 Dec 2026 10:00:00 GMT';
 
-  MockClient get transport => MockClient(handle);
+  /// Each book's file and the date it carries.
+  final files = <int, (List<int>, String)>{
+    1: (fakeEpub(), 'Mon, 01 Dec 2026 10:00:00 GMT'),
+    2: (fakeEpub(), 'Mon, 01 Dec 2026 10:00:00 GMT'),
+  };
+
+  /// Every file request's headers.
+  final fileRequests = <Map<String, String>>[];
+
+  /// Break a file's transfer off after this many bytes, once per entry.
+  final cuts = <int>[];
+
+  MockClient get transport => MockClient.streaming((req, body) async {
+    if (req.method == 'GET' &&
+        req.url.path.endsWith('/file') &&
+        !down &&
+        !silent &&
+        failWith == null) {
+      return _file(req);
+    }
+    final whole = http.Request(req.method, req.url)
+      ..headers.addAll(req.headers)
+      ..bodyBytes = await body.toBytes();
+    final r = await handle(whole);
+    return http.StreamedResponse(
+      Stream.value(r.bodyBytes),
+      r.statusCode,
+      contentLength: r.bodyBytes.length,
+      headers: r.headers,
+    );
+  });
+
+  /// The rules `http.ServeContent` applies: If-Modified-Since first, then a
+  /// Range that If-Range still allows.
+  Future<http.StreamedResponse> _file(http.BaseRequest req) async {
+    requests.add('GET ${req.url.path}');
+    fileRequests.add({...req.headers});
+    await holds.remove('GET ${req.url.path}')?.future;
+    final held = files[int.parse(req.url.pathSegments[1])];
+    if (held == null) {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode('book not found\n')),
+        404,
+      );
+    }
+    final (bytes, stamp) = held;
+    if (stamp.isNotEmpty && req.headers['if-modified-since'] == stamp) {
+      return http.StreamedResponse(const Stream.empty(), 304);
+    }
+    var from = 0;
+    final range = req.headers['range'];
+    if (range != null && req.headers['if-range'] == stamp) {
+      from = int.parse(range.substring('bytes='.length, range.length - 1));
+      if (from >= bytes.length) {
+        return http.StreamedResponse(const Stream.empty(), 416);
+      }
+    }
+    final rest = bytes.sublist(from);
+    final cut = cuts.isEmpty ? null : cuts.removeAt(0);
+    return http.StreamedResponse(
+      () async* {
+        if (cut == null) {
+          yield rest;
+        } else {
+          yield rest.sublist(0, cut);
+          throw http.ClientException('Connection closed');
+        }
+      }(),
+      from > 0 ? 206 : 200,
+      contentLength: rest.length,
+      headers: {
+        if (stamp.isNotEmpty) 'last-modified': stamp,
+        if (from > 0)
+          'content-range': 'bytes $from-${bytes.length - 1}/${bytes.length}',
+      },
+    );
+  }
 
   LyceumClient client({String token = 'tok-ada'}) => LyceumClient(
     baseUrl: 'http://lib.test',
@@ -179,6 +255,30 @@ class _Bearer extends http.BaseClient {
     request.headers['Authorization'] = 'Bearer $token';
     return inner.send(request);
   }
+}
+
+/// A zip holding one stored file of [size] bytes, each of them [fill].
+List<int> fakeEpub({int size = 4000, int fill = 65}) {
+  final name = ascii.encode('META-INF/container.xml');
+  List<int> le(int v, int n) => [
+    for (var i = 0; i < n; i++) v >> (8 * i) & 255,
+  ];
+  final sizes = [...le(size, 4), ...le(size, 4), ...le(name.length, 2)];
+  final local = [
+    ...le(0x04034b50, 4), ...le(20, 2), ...le(0, 2), ...le(0, 2), //
+    ...le(0, 4), ...le(0, 4), ...sizes, ...le(0, 2), ...name,
+    ...List.filled(size, fill),
+  ];
+  final central = [
+    ...le(0x02014b50, 4), ...le(20, 2), ...le(20, 2), ...le(0, 2), //
+    ...le(0, 2), ...le(0, 4), ...le(0, 4), ...sizes,
+    ...List.filled(12, 0), ...le(0, 4), ...name,
+  ];
+  return [
+    ...local, ...central, //
+    ...le(0x06054b50, 4), ...le(0, 4), ...le(1, 2), ...le(1, 2),
+    ...le(central.length, 4), ...le(local.length, 4), ...le(0, 2),
+  ];
 }
 
 Directory tempRoot() => Directory.systemTemp.createTempSync('lyceum-offline');

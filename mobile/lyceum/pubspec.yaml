@@ -87,6 +87,13 @@ flutter_launcher_icons:
 flutter:
   uses-material-design: true
 
+  # The reader page, built from web/ by `make build-web-embedded` and not
+  # committed (LYCM-178). Folders are not recursive, so each one is listed.
+  assets:
+    - assets/reader/
+    - assets/reader/assets/
+    - assets/reader/icons/
+
   # Variable TTFs shared with the web app + Argosy mobile: Archivo (display),
   # Hanken Grotesk (UI/body). The weight axis is driven via FontWeight at runtime.
   fonts:

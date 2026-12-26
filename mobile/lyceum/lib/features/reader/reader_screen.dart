@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,23 +7,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../api/api_providers.dart';
 import '../../api/client.dart';
 import '../../api/device.dart';
-import '../../api/server_store.dart';
-import '../../auth/session_store.dart';
+import '../../auth/auth_controller.dart';
+import '../../offline/book_downloads.dart';
 import '../../offline/offline_providers.dart';
+import '../../prefs/prefs.dart';
 import '../../prefs/reading_font.dart';
 import '../../prefs/theme_controller.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../widgets/unreachable.dart';
+import 'loopback_server.dart';
 import 'reader_bridge.dart';
+import 'reader_providers.dart';
 
-/// Full-screen reader. Loads the backend's own epub.js reader page in a
-/// WebView, so EPUB-CFI generation and `/sync` stay byte-identical with the
-/// web reader (same-origin with the API). The app's theme + reading-font
-/// preferences are pushed into the page's localStorage so an opened book
-/// matches the native app's chosen look.
+/// Set once the WebView has been cleared of what the server's own page kept in
+/// it, the session token included, before the reader was bundled (LYCM-178).
+const _kWebViewCleared = 'lyceum.reader_webview_cleared';
+
+/// Full-screen reader. The web SPA's epub.js reader page, bundled in the app
+/// and served to a WebView from the device by [LoopbackServer], so a book reads
+/// the same with no signal and its EPUB-CFIs stay identical to the web
+/// reader's. Opening a book downloads it. The app's theme and reading font are
+/// pushed into the page's localStorage so it matches the native app.
 class ReaderScreen extends ConsumerStatefulWidget {
   const ReaderScreen({super.key, required this.bookId});
   final int bookId;
@@ -33,8 +40,9 @@ class ReaderScreen extends ConsumerStatefulWidget {
 
 class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   late final WebViewController _controller;
-  late final String _origin;
-  late final String _sessionToken;
+
+  /// Where the page is served from, once it is.
+  String? _origin;
   late final String _deviceId;
   bool _loading = true;
   String? _error;
@@ -43,20 +51,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   /// would not load.
   bool _unreachable = false;
 
-  /// A WebView never gives up on a connection that goes quiet, so this does:
-  /// it is restarted by every sign of progress and fires only on silence.
+  /// A WebView never gives up on a page that goes quiet, so this does: it is
+  /// restarted by every sign of progress and fires only on silence.
   static const _stallLimit = Duration(seconds: 30);
   Timer? _stall;
-  late final LyceumClient _client;
   late final OfflineController _offline;
+
+  /// What this screen has marked open, to be let go when it closes.
+  BookDownloads? _reading;
 
   @override
   void initState() {
     super.initState();
-    _client = ref.read(lyceumClientProvider);
     _offline = ref.read(offlineControllerProvider);
-    _origin = ref.read(serverUrlProvider);
-    _sessionToken = ref.read(sessionTokenProvider);
     _deviceId = ref.read(deviceIdProvider);
     final dark = ref.read(themeControllerProvider) == LyceumThemeMode.dark;
     final font = ref.read(readingFontProvider);
@@ -93,13 +100,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           onWebResourceError: (err) {
             // Ignore sub-resource errors; only surface main-frame failures.
             if (err.isForMainFrame ?? true) {
-              _fail(err.description, unreachable: _isNetworkError(err));
+              _fail(err.description);
             }
           },
           onNavigationRequest: (req) {
             final url = req.url;
+            final ours = _origin != null && url.startsWith('$_origin/');
             final allowed =
-                url.startsWith(_origin) ||
+                ours ||
                 url.startsWith('blob:') ||
                 url.startsWith('data:') ||
                 url.startsWith('about:');
@@ -108,7 +116,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             // the page's own "Library" pill) returns to the NATIVE library
             // instead of loading the web shelf inside the WebView. Sub-resource
             // and iframe loads (book content, assets) are not main-frame.
-            if (req.isMainFrame && url.startsWith(_origin)) {
+            if (req.isMainFrame && ours) {
               final path = Uri.parse(url).path;
               if (!path.startsWith('/reader')) {
                 Future.microtask(() {
@@ -135,33 +143,99 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _open();
   }
 
-  /// Ask the server whether it is there, then load the reader page from it.
-  ///
-  /// Asking first is what makes "no signal" answer within the client's timeout,
-  /// and it holds even when the WebView could draw the page from its cache and
-  /// only then find the book out of reach.
+  /// Have the book on the device, then load the reader page over it. With the
+  /// book already there, nothing here waits on the network.
   Future<void> _open() async {
-    bool up;
+    final id = widget.bookId;
     try {
-      up = await _client.ping();
-    } catch (_) {
-      up = false;
+      final bundle = await ref.read(readerBundleProvider.future);
+      if (!mounted) return;
+      if (!bundle.isBuilt) {
+        return _fail('This build of the app is missing its reader page.');
+      }
+
+      // A start that could not reach the server does not know whose shelf this
+      // is yet.
+      if (ref.read(offlineStoreProvider) == null) {
+        await ref.read(authControllerProvider.notifier).load();
+        if (!mounted) return;
+      }
+      final downloads = ref.read(bookDownloadsProvider);
+      final sync = _offline.sync;
+      if (downloads == null || sync == null) {
+        return _fail('The app has nowhere to keep this book.');
+      }
+
+      await downloads.ensure(id);
+      if (!mounted) return;
+      if (_reading == null) {
+        downloads.opened(id);
+        _reading = downloads;
+      }
+
+      final server = ref.read(loopbackServerProvider);
+      final origin = _origin = await server.open(
+        bundle,
+        ReaderSession(
+          store: downloads.store,
+          sync: sync,
+          flush: () => unawaited(_offline.flush()),
+        ),
+      );
+      await _admit(server);
+      if (!mounted) return;
+      _watchForStall();
+      await _controller.loadRequest(Uri.parse('$origin/reader/$id'));
+    } on ApiException catch (e) {
+      _fail(switch (e.statusCode) {
+        401 => 'You have been signed out.',
+        404 => 'It is no longer in the library.',
+        _ => 'The library answered: ${e.message}',
+      });
+    } on FileSystemException catch (e) {
+      const noSpace = 28; // ENOSPC
+      _fail(
+        e.osError?.errorCode == noSpace
+            ? 'There is not enough space on this device.'
+            : 'It could not be saved on this device.',
+      );
+    } on DamagedBookException catch (e) {
+      _fail('$e');
+    } on DownloadAbandoned catch (e) {
+      _fail('$e');
+    } on PlatformException catch (e) {
+      _fail(e.message ?? e.code);
+    } catch (e) {
+      // What is left is the network: refused, dropped, or silent.
+      debugPrint('[lyceum-reader] could not open: ${e.runtimeType}');
+      _fail(kUnreachableBody, unreachable: true);
     }
-    if (!mounted) return;
-    if (!up) return _fail(kUnreachableBody, unreachable: true);
-    _watchForStall();
-    await _controller.loadRequest(Uri.parse(_client.readerUrl(widget.bookId)));
+  }
+
+  /// Give the WebView the secret the loopback server asks for.
+  Future<void> _admit(LoopbackServer server) async {
+    final cookies = WebViewCookieManager();
+    final prefs = ref.read(prefsProvider);
+    if (prefs.getBool(_kWebViewCleared) != true) {
+      await _controller.clearLocalStorage();
+      await cookies.clearCookies();
+      await prefs.setBool(_kWebViewCleared, true);
+    }
+    await cookies.setCookie(
+      WebViewCookie(
+        name: LoopbackServer.cookieName,
+        value: server.secret,
+        domain: '127.0.0.1',
+      ),
+    );
   }
 
   void _watchForStall() {
     _stall?.cancel();
-    _stall = Timer(
-      _stallLimit,
-      () => _fail(kUnreachableBody, unreachable: true),
-    );
+    _stall = Timer(_stallLimit, () => _fail('The reader did not start.'));
   }
 
-  void _fail(String message, {required bool unreachable}) {
+  void _fail(String message, {bool unreachable = false}) {
     _stall?.cancel();
     if (!mounted) return;
     setState(() {
@@ -170,15 +244,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _loading = false;
     });
   }
-
-  bool _isNetworkError(WebResourceError error) =>
-      const {
-        WebResourceErrorType.hostLookup,
-        WebResourceErrorType.connect,
-        WebResourceErrorType.timeout,
-        WebResourceErrorType.io,
-      }.contains(error.errorType) ||
-      error.description.startsWith('net::ERR_');
 
   void _retry() {
     setState(() {
@@ -191,6 +256,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   @override
   void dispose() {
     _stall?.cancel();
+    _reading?.closed(widget.bookId);
     // Leaving the reader is one of the moments the queue goes (LYCM-177).
     Future.microtask(_offline.flush);
     // The WebView/epub.js page can flip the Activity into an immersive mode
@@ -206,12 +272,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   Future<void> _injectBridge(bool dark, ReadingFont font) async {
     try {
       await _controller.runJavaScript(
-        readerBootstrapScript(
-          sessionToken: _sessionToken,
-          deviceId: _deviceId,
-          dark: dark,
-          font: font,
-        ),
+        readerBootstrapScript(deviceId: _deviceId, dark: dark, font: font),
       );
     } catch (_) {
       // localStorage not ready yet on this callback — the onPageFinished pass

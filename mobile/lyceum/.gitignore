@@ -48,3 +48,11 @@ app.*.map.json
 android/key.properties
 **/*.keystore
 **/*.jks
+
+# The bundled reader: build output of web/ (make build-web-embedded). The
+# placeholders are committed so a fresh checkout can run `flutter test`.
+/assets/reader/**
+!/assets/reader/
+!/assets/reader/assets/
+!/assets/reader/icons/
+!/assets/reader/**/.gitkeep

@@ -16,7 +16,8 @@
 #
 #   config    the release build passes no --dart-define at all
 #   hostnames the artifact names none of the maintainer's private hosts
-#   origins   the Dart snapshot holds no absolute URL that isn't expected
+#   origins   neither the Dart snapshot nor the bundled reader page holds an
+#             absolute URL that isn't expected
 #
 # The last one is the general case: it catches a baked address whatever it
 # points at, including one nobody thought to add to the denylist. A release
@@ -57,6 +58,23 @@ ALLOWED_ORIGINS=(
   "https://docs.flutter.dev"
   "https://github.com"
   "https://pub.dev"
+  "http://127.0.0.1:"             # loopback_server.dart: the reader's own server; the port is added at run time (LYCM-178)
+)
+
+# The same for the reader page bundled from web/ (LYCM-178). None of these is an
+# address the page is pointed at: they are XML namespaces, links in library
+# error messages, the grey example in a form field, and the desktop shell's
+# update check, which this build leaves switched off.
+ALLOWED_READER_ORIGINS=(
+  "http://purl.org"               # epub.js: Dublin Core namespace
+  "http://www.idpf.org"           # epub.js: EPUB namespaces
+  "http://www.w3.org"             # epub.js, Vue: XML namespaces
+  "https://api.github.com"        # update/useUpdate.ts (off without a version)
+  "https://github.com"            # update/useUpdate.ts, library notices
+  "https://library.example.com"   # server address placeholder
+  "https://mozilla.github.io"     # library notice
+  "https://stuk.github.io"        # JSZip error message
+  "https://vuejs.org"             # Vue error links
 )
 
 RELEASE_WORKFLOW="$repo/.github/workflows/mobile-release.yml"
@@ -172,6 +190,33 @@ scan_artifact() {
     note "ok: $name — no private hostname in $(find "$dir" -type f | wc -l) entries"
 
   scan_snapshot_origins "$dir" "$name"
+  scan_reader_origins "$dir" "$name"
+  return 0
+}
+
+# The bundled reader is a second place an address could be baked in, and one the
+# snapshot scan cannot see: it ships as plain asset files. An artifact without
+# it is refused too, because that app cannot open a book.
+scan_reader_origins() {
+  local dir=$1 name=$2 root
+  root=$(find "$dir" -type d -path '*flutter_assets/assets/reader' | head -n 1)
+  if [ -z "$root" ] || [ ! -f "$root/index.html" ] ||
+    ! find "$root/assets" -name '*.js' 2>/dev/null | grep -q .; then
+    bad "$name has no bundled reader page — run 'make build-web-embedded' before building (LYCM-178)"
+    return 0
+  fi
+
+  local found unexpected count
+  found=$(grep -rohaE 'https?://[A-Za-z0-9._:-]+' "$root" | sort -u) || true
+  unexpected=$(printf '%s\n' "$found" |
+    grep -vxF -f <(printf '%s\n' "${ALLOWED_READER_ORIGINS[@]}") || true)
+  if [ -n "$unexpected" ]; then
+    note "$(printf '%s\n' "$unexpected" | sed 's/^/  /')"
+    bad "$name — unexpected absolute URL(s) in the bundled reader (LYCM-104)"
+  else
+    count=$(printf '%s' "$found" | grep -c . || true)
+    note "ok: $name — bundled reader holds only the $count expected URL(s)"
+  fi
   return 0
 }
 
@@ -229,6 +274,14 @@ pack() {
   fi
 }
 
+# The smallest thing the scan takes for a bundled reader.
+stage_reader() {
+  local root="$1/assets/flutter_assets/assets/reader"
+  mkdir -p "$root/assets"
+  printf '<!doctype html>' > "$root/index.html"
+  printf 'const ns = "http://www.w3.org/1999/xhtml";' > "$root/assets/index.js"
+}
+
 # A scanner that never fails is worse than no scanner, because it reads as
 # proof. This plants a baked URL inside a zip shaped like an APK and asserts the
 # scan rejects it — so a broken pattern or a wrong path surfaces here instead of
@@ -242,6 +295,7 @@ self_test() {
   for payload in "${FORBIDDEN_HOSTS[@]}" "books.example.invalid"; do
     rm -rf "${dir:?}/stage" "$dir/fake.apk"
     mkdir -p "$dir/stage/lib/arm64-v8a"
+    stage_reader "$dir/stage"
     # Binary, compressed and nested — the shape of a real libapp.so.
     printf '\x7fELF\x02\x01\x01\x00 https://%s/sign-in?token= \x00\x00' "$payload" \
       > "$dir/stage/lib/arm64-v8a/libapp.so"
@@ -253,6 +307,29 @@ self_test() {
       bad "self-test: the scan passed an artifact with https://$payload baked in"
     else
       note "ok: self-test — a baked '$payload' is caught"
+    fi
+  done
+
+  # The same through the bundled reader, with a clean snapshot beside it so that
+  # only the reader scan can object; then an artifact with no reader at all.
+  local clean_so="$dir/clean.so"
+  printf '\x7fELF\x02\x01\x01\x00 %s \x00\x00' "${ALLOWED_ORIGINS[0]}" > "$clean_so"
+  for payload in planted missing; do
+    rm -rf "${dir:?}/stage" "$dir/fake.apk"
+    mkdir -p "$dir/stage/lib/arm64-v8a"
+    cp "$clean_so" "$dir/stage/lib/arm64-v8a/libapp.so"
+    if [ "$payload" = planted ]; then
+      stage_reader "$dir/stage"
+      printf 'const base = "https://books.example.invalid/x";' \
+        > "$dir/stage/assets/flutter_assets/assets/reader/assets/api.js"
+    fi
+    pack "$dir/stage" "$dir/fake.apk"
+    rc=0
+    ( fail=0; scan_artifact "$dir/fake.apk"; exit "$fail" ) >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      bad "self-test: the scan passed an artifact with a $payload reader bundle"
+    else
+      note "ok: self-test — a $payload reader bundle is caught"
     fi
   done
 
@@ -295,6 +372,7 @@ self_test() {
   # everything fails.
   rm -rf "${dir:?}/stage" "$dir/fake.apk"
   mkdir -p "$dir/stage/lib/arm64-v8a"
+  stage_reader "$dir/stage"
   printf '\x7fELF\x02\x01\x01\x00 %s \x00\x00' "${ALLOWED_ORIGINS[0]}" \
     > "$dir/stage/lib/arm64-v8a/libapp.so"
   pack "$dir/stage" "$dir/fake.apk"

@@ -179,9 +179,6 @@ class OfflineSync {
   /// Where to open a book: the server's answer if it arrives within [budget],
   /// otherwise the latest position this device knows. An answer that arrives
   /// later is ignored, so it can never move an open book.
-  ///
-  /// Nothing calls this yet: today's reader page asks the server itself. It is
-  /// the seam for the bundled reader (LYCM-178).
   Future<KnownPosition?> resumePosition(
     int bookId, {
     Duration budget = resumeBudget,
