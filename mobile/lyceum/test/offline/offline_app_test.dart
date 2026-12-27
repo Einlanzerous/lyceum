@@ -17,6 +17,7 @@ import 'package:lyceum/offline/offline_store.dart';
 import 'package:lyceum/prefs/prefs.dart';
 import 'package:lyceum/theme/lyceum_colors.dart';
 import 'package:lyceum/theme/lyceum_theme.dart';
+import 'package:lyceum/widgets/download_badge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_controller_test_support.dart';
@@ -333,5 +334,110 @@ void main() {
     final s = _storeOnDisk('tok-ada')!;
     expect(s.readLibrary()!.map((b) => b.id), [1]);
     expect(s.coverFile(2).existsSync(), isFalse);
+  });
+
+  group('downloads on the shelf', () {
+    final downloaded = find.byIcon(Icons.download_done_rounded);
+    final downloading = find.descendant(
+      of: find.byType(DownloadBadge),
+      matching: find.byType(CircularProgressIndicator),
+    );
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+    }
+
+    Future<void> menu(WidgetTester tester, String item) async {
+      await tester.longPress(find.text('Piranesi').first);
+      await settle(tester);
+      await tester.tap(find.text(item));
+      await settle(tester);
+    }
+
+    _appTest('download and remove from the menu, the badge following', (
+      tester,
+    ) async {
+      await _start(tester);
+      expect(downloaded, findsNothing);
+
+      final hold = server.holds['GET /books/1/file'] = Completer<void>();
+      await menu(tester, 'Download');
+      expect(downloading, findsOneWidget);
+
+      hold.complete();
+      await settle(tester);
+      expect(downloading, findsNothing);
+      expect(downloaded, findsOneWidget);
+      expect(_storeOnDisk('tok-ada')!.downloadedBookIds, [1]);
+
+      await menu(tester, 'Remove download');
+      expect(downloaded, findsNothing);
+      expect(_storeOnDisk('tok-ada')!.downloadedBookIds, isEmpty);
+      expect(find.text('Piranesi'), findsWidgets);
+    });
+
+    _appTest('a download that fails says why and leaves no badge', (
+      tester,
+    ) async {
+      await _start(tester);
+      server.files[1] = ([1, 2, 3], '');
+      await menu(tester, 'Download');
+      expect(
+        find.text(
+          'Could not download “Piranesi”. The file that arrived is damaged.',
+        ),
+        findsOneWidget,
+      );
+      expect(downloaded, findsNothing);
+      expect(downloading, findsNothing);
+    });
+
+    _appTest('inside a series, a failed download uncovers its message', (
+      tester,
+    ) async {
+      server.books[1]!.addAll({'series': 'Halls', 'series_index': 1});
+      server.books[2]!.addAll({'series': 'Halls', 'series_index': 2});
+      await _start(tester);
+      await tester.tap(find.text('Halls').first);
+      await _wait(tester, 2);
+      final row = find.descendant(
+        of: find.byType(DraggableScrollableSheet),
+        matching: find.text('Piranesi'),
+      );
+      await tester.longPress(row);
+      await settle(tester);
+      await tester.tap(find.text('Download'));
+      await settle(tester);
+      expect(downloaded, findsOneWidget);
+      expect(row, findsOneWidget);
+
+      await tester.longPress(row);
+      await settle(tester);
+      await tester.tap(find.text('Remove download'));
+      await settle(tester);
+      expect(downloaded, findsNothing);
+
+      server.down = true;
+      await tester.longPress(row);
+      await settle(tester);
+      await tester.tap(find.text('Download'));
+      await settle(tester);
+      await _wait(tester, 1);
+      expect(row, findsNothing);
+      expect(find.textContaining('Could not download'), findsOneWidget);
+    });
+
+    _appTest('the badge is there from a cold start with no signal', (
+      tester,
+    ) async {
+      await _start(tester);
+      await menu(tester, 'Download');
+      server.down = true;
+      await _start(tester);
+      expect(downloaded, findsOneWidget);
+    });
   });
 }

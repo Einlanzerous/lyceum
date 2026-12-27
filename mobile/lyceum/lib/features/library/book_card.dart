@@ -4,34 +4,70 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/api_providers.dart';
 import '../../api/models.dart';
+import '../../offline/book_downloads.dart';
+import '../../offline/offline_providers.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
 import '../../widgets/cover_image.dart';
+import '../../widgets/download_badge.dart';
+import '../../widgets/unreachable.dart';
 import 'book_selection.dart';
 import 'library_controller.dart';
 
 String _pct(double v) => '${(v * 100).round()}%';
 
-/// Long-press action sheet for a library tile: mark the book read/unread, or
-/// remove it from the library. Mirrors the web tile menu (LYCM-109).
+/// Long-press action sheet for a library tile: download the book or remove the
+/// download (LYCM-184), mark it read/unread, or remove it from the library.
+/// Mirrors the web tile menu (LYCM-109), which has no downloads.
 ///
 /// [onSettled] runs once a remove attempt resolves, whether or not it worked
 /// (but not if the confirm was dismissed). The series sheet uses it to close
 /// itself: it renders a snapshot of the group taken when it opened, so it would
 /// otherwise keep offering a book that just went away — and on failure it would
-/// cover the snackbar explaining why the book is still there.
+/// cover the snackbar explaining why the book is still there. A failed download
+/// is reported through [onDownloadFailed] first, for the same reason.
 void showBookTileMenu(
   BuildContext context,
   WidgetRef ref,
   Book book, {
   VoidCallback? onSettled,
+  VoidCallback? onDownloadFailed,
 }) {
+  final downloads = ref.read(bookDownloadsProvider);
+  final state = ref.read(downloadStateProvider(book.id));
   showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (downloads != null)
+            switch (state) {
+              DownloadState.none => ListTile(
+                leading: Icon(Icons.download_rounded, color: context.lyc.brass),
+                title: const Text('Download'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _download(context, downloads, book, onDownloadFailed);
+                },
+              ),
+              DownloadState.downloading => ListTile(
+                enabled: false,
+                leading: const Icon(Icons.downloading_rounded),
+                title: const Text('Downloading…'),
+              ),
+              DownloadState.downloaded => ListTile(
+                leading: Icon(
+                  Icons.file_download_off_rounded,
+                  color: context.lyc.brass,
+                ),
+                title: const Text('Remove download'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  downloads.remove(book.id);
+                },
+              ),
+            },
           ListTile(
             leading: Icon(
               book.finished
@@ -70,6 +106,31 @@ void showBookTileMenu(
       ),
     ),
   );
+}
+
+Future<void> _download(
+  BuildContext context,
+  BookDownloads downloads,
+  Book book,
+  VoidCallback? onFailed,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await downloads.ensure(book.id);
+  } on DownloadAbandoned {
+    // Signed out, or removed meanwhile: nobody is waiting for it.
+  } catch (e) {
+    onFailed?.call();
+    if (!messenger.mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Could not download “${book.title}”. '
+          '${downloadFailure(e) ?? kUnreachableBody}',
+        ),
+      ),
+    );
+  }
 }
 
 /// Destructive, and it takes the book's file and reading positions with it, so
@@ -207,6 +268,14 @@ class BookCard extends ConsumerWidget {
                           bottom: 0,
                           child: _ProgressSeam(value: book.progress!),
                         ),
+                      Positioned(
+                        right: compact ? 5 : 8,
+                        bottom: compact ? 7 : 10,
+                        child: DownloadBadge(
+                          bookId: book.id,
+                          size: compact ? 18 : 24,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -356,12 +425,23 @@ class BookListTile extends ConsumerWidget {
               child: SizedBox(
                 width: 38,
                 height: 56,
-                child: book.hasCover
-                    ? CoverImage(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (book.hasCover)
+                      CoverImage(
                         url: client.coverUrl(book.id),
                         fallback: _FallbackCover(book: book, compact: true),
                       )
-                    : _FallbackCover(book: book, compact: true),
+                    else
+                      _FallbackCover(book: book, compact: true),
+                    Positioned(
+                      right: 2,
+                      bottom: 2,
+                      child: DownloadBadge(bookId: book.id, size: 17),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 14),

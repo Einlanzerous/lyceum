@@ -71,7 +71,37 @@ final bookDownloadsProvider = Provider<BookDownloads?>((ref) {
     store: store,
     client: ref.watch(lyceumClientProvider),
     isCurrent: () => live,
+    // Not at once: opening a book asks for it while widgets are being built.
+    onChange: () => scheduleMicrotask(() {
+      if (live) ref.read(_downloadChangesProvider.notifier).bump();
+    }),
   );
+});
+
+class _DownloadChanges extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final _downloadChangesProvider = NotifierProvider<_DownloadChanges, int>(
+  _DownloadChanges.new,
+);
+
+enum DownloadState { none, downloading, downloaded }
+
+/// Where one book stands, read from the disk each time a download changes.
+final downloadStateProvider = Provider.autoDispose.family<DownloadState, int>((
+  ref,
+  id,
+) {
+  ref.watch(_downloadChangesProvider);
+  final downloads = ref.watch(bookDownloadsProvider);
+  if (downloads == null) return DownloadState.none;
+  if (downloads.store.hasBook(id)) return DownloadState.downloaded;
+  return downloads.isDownloading(id)
+      ? DownloadState.downloading
+      : DownloadState.none;
 });
 
 /// Drives [OfflineSync] for whoever is signed in: single flight, and a backoff
