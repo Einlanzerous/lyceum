@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "build:native": "vue-tsc --noEmit && vite build --mode native",
+    "build:embedded": "vue-tsc --noEmit && vite build --mode embedded",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run --passWithNoTests",

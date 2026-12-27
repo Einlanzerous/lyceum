@@ -11,9 +11,12 @@ import 'package:lyceum/app.dart';
 import 'package:lyceum/auth/auth_controller.dart';
 import 'package:lyceum/auth/session_store.dart';
 import 'package:lyceum/features/library/library_controller.dart';
+import 'package:lyceum/features/settings/account_section.dart';
 import 'package:lyceum/offline/offline_providers.dart';
 import 'package:lyceum/offline/offline_store.dart';
 import 'package:lyceum/prefs/prefs.dart';
+import 'package:lyceum/theme/lyceum_colors.dart';
+import 'package:lyceum/theme/lyceum_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_controller_test_support.dart';
@@ -117,6 +120,54 @@ void main() {
     await _start(tester);
     expect(find.text(_cantReach), findsOneWidget);
     expect(tokens.token, 'tok-ada');
+  });
+
+  _appTest('signing out warns only while page turns are unsent', (
+    tester,
+  ) async {
+    const saved = 'Your place in every book is saved on the server.';
+    const warning = 'Signing out now may lose your place on unsynced books.';
+    await _start(tester);
+
+    Future<void> openSheet() async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: app,
+          child: MaterialApp(
+            theme: buildLyceumTheme(LyceumPalette.dark),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: AccountSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+      await _wait(tester, 1);
+    }
+
+    Future<void> cancel() async {
+      await tester.tap(find.text('Cancel'));
+      await _wait(tester, 1);
+    }
+
+    await openSheet();
+    expect(find.textContaining(saved), findsOneWidget);
+    await cancel();
+
+    server.down = true;
+    app
+        .read(offlineStoreProvider)!
+        .recordTurn(1, cfi: 'epubcfi(/6/4!/4/2:0)', progress: 0.4);
+    await openSheet();
+    expect(find.textContaining(warning), findsOneWidget);
+    expect(find.textContaining(saved), findsNothing);
+    await cancel();
+
+    server.down = false;
+    await app.read(offlineControllerProvider).flush();
+    await openSheet();
+    expect(find.textContaining(saved), findsOneWidget);
+    await cancel();
   });
 
   _appTest('the server back, the shelf catches up', (tester) async {

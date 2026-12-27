@@ -7,6 +7,7 @@ import '../../api/models.dart';
 import '../../auth/auth_controller.dart';
 import '../../auth/relative_time.dart';
 import '../../auth/invite_flow.dart';
+import '../../offline/offline_providers.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
 import '../../widgets/lyc_sheet.dart';
@@ -481,16 +482,21 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
 
 /// Named for what it actually does. "Sign out" on a device that syncs to a server
 /// invites the fear that it wipes your place in the book — so the sheet says, in
-/// as many words, that it doesn't.
-class _SignOutSheet extends StatelessWidget {
+/// as many words, that it doesn't. Signing out deletes the unsent queue, so with
+/// page turns still in it that would be untrue, and it says so (LYCM-178).
+class _SignOutSheet extends ConsumerWidget {
   const _SignOutSheet({this.deviceLabel});
   final String? deviceLabel;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final lyc = context.lyc;
     final label = (deviceLabel ?? '').trim();
     final subject = label.isEmpty ? 'this device' : label;
+    final unsynced = ref.watch(offlineStoreProvider)?.hasUnsentTurns ?? false;
+    final place = unsynced
+        ? 'Signing out now may lose your place on unsynced books.'
+        : 'Your place in every book is saved on the server.';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -502,8 +508,8 @@ class _SignOutSheet extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Text(
-          'This signs out $subject only. Your other devices stay signed in. Your '
-          'place in every book is saved on the server.',
+          'This signs out $subject only. Your other devices stay signed in. '
+          '$place',
           style: TextStyle(fontSize: 13.5, height: 1.55, color: lyc.muted),
         ),
         const SizedBox(height: 20),

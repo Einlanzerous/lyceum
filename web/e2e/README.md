@@ -43,3 +43,23 @@ bun e2e/make-fixture.mjs /tmp/words.epub "words-$(date +%s)" words
 E2E_WORDS_BOOK_ID=$(curl -sF file=@/tmp/words.epub http://localhost:8099/upload | jq .id) \
   E2E_BOOK_ID=$ID bun run test:e2e --project=firefox
 ```
+
+## The Android app's bundled reader (`bundled.spec.ts`)
+
+Checks that a position saved by the reader page the app ships opens the same
+page in the web reader, and the reverse (LYCM-178). `reader_host.dart` runs the
+app's store, download, queue and loopback server without a phone:
+
+```sh
+make build-web-embedded                      # from the repo root
+READY=$(mktemp -u)
+(cd mobile/lyceum && LYCEUM_E2E_SERVER=http://localhost:8099 \
+  LYCEUM_E2E_BOOK_ID=$E2E_WORDS_BOOK_ID LYCEUM_E2E_READY=$READY \
+  flutter test test/e2e/reader_host.dart) &
+# once $READY exists:
+E2E_BUNDLED_READY=$READY E2E_WORDS_BOOK_ID=$E2E_WORDS_BOOK_ID \
+  bun run test:e2e bundled --project=firefox
+rm $READY                                    # stops the host
+```
+
+Upload a fresh `words` book for each run: the spec starts from its first page.

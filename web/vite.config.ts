@@ -1,5 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 // The Go backend (Phase 1) exposes no CORS middleware, so in development we proxy
@@ -9,8 +9,25 @@ import vue from '@vitejs/plugin-vue'
 const BACKEND = process.env.LYCEUM_BACKEND ?? 'http://localhost:8080'
 const apiRoutes = ['/upload', '/library', '/sync', '/books']
 
+// `--mode embedded` builds the same web-target SPA into the Flutter app's assets,
+// where the app serves it to its reader WebView over loopback (LYCM-178).
+const EMBEDDED_DIR = fileURLToPath(new URL('../mobile/lyceum/assets/reader', import.meta.url))
+
+// The build empties its output folder. pubspec.yaml lists these folders, and
+// Flutter fails on a listed folder that is missing, so the committed
+// placeholders have to come back with every build.
+function keepPlaceholders(): Plugin {
+  return {
+    name: 'lyceum-keep-placeholders',
+    generateBundle() {
+      for (const fileName of ['.gitkeep', 'assets/.gitkeep', 'icons/.gitkeep'])
+        this.emitFile({ type: 'asset', fileName, source: '' })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
-  plugins: [vue()],
+  plugins: [vue(), ...(mode === 'embedded' ? [keepPlaceholders()] : [])],
   define: {
     // Build target (LYCM-300), surfaced as import.meta.env.VITE_LYCEUM_TARGET.
     // The native (Wails) shell builds with `bun run build:native`
@@ -29,10 +46,12 @@ export default defineConfig(({ mode }) => ({
     // build env so CI/local builds can set it without a source edit; '' (the
     // generic self-hoster build and the web build) means "prompt on first run".
     'import.meta.env.VITE_LYCEUM_DEFAULT_SERVER': JSON.stringify(
-      process.env.VITE_LYCEUM_DEFAULT_SERVER ?? '',
+      // Never in the app's bundle: a store build names no server (LYCM-104).
+      mode === 'embedded' ? '' : (process.env.VITE_LYCEUM_DEFAULT_SERVER ?? ''),
     ),
   },
   build: {
+    ...(mode === 'embedded' ? { outDir: EMBEDDED_DIR, emptyOutDir: true } : {}),
     // Firefox is the primary browser: es2022 plus Firefox 160 (the floor, see
     // CLAUDE.md "Browser target") and the Chrome/Safari that Baseline Widely
     // available implies. Anything newer is progressive enhancement.

@@ -13,7 +13,10 @@
 ///           finished.json         <- marks not yet sent
 ///           changed               <- stamped when the shelf is edited here
 ///           covers/<id>, <id>.stamp
-///           books/<id>.*          <- written by LYCM-178/179
+///           books/<id>.epub, .stamp       <- a downloaded book
+///           books/<id>.part, .part.stamp  <- one still arriving
+///           books/<id>.next, .next.stamp  <- a newer file, waiting for the
+///                                            reader to close the old one
 ///
 /// Deliberately plain `dart:io`, with no Flutter, plugin or Riverpod imports,
 /// and no cache in memory: a download service in a second isolate (LYCM-179)
@@ -505,8 +508,9 @@ class OfflineStore {
     if (all.remove(bookId) != null) _writeFinished(all);
   }
 
-  bool get hasUnsent =>
-      pendingFinished().isNotEmpty ||
+  bool get hasUnsent => pendingFinished().isNotEmpty || hasUnsentTurns;
+
+  bool get hasUnsentTurns =>
       positions().values.any((p) => p.turn?.unsent ?? false);
 
   // --- Covers ------------------------------------------------------------------
@@ -518,14 +522,7 @@ class OfflineStore {
   ];
 
   /// The `Last-Modified` the cached cover arrived with.
-  String? coverStamp(int id) {
-    try {
-      final f = _file('covers/$id.stamp');
-      return f.existsSync() ? f.readAsStringSync() : null;
-    } on FileSystemException {
-      return null;
-    }
-  }
+  String? coverStamp(int id) => _readText(_file('covers/$id.stamp'));
 
   void saveCover(int id, List<int> bytes, String? lastModified) {
     _write(coverFile(id), (tmp) => tmp.writeAsBytesSync(bytes, flush: true));
@@ -539,7 +536,104 @@ class OfflineStore {
     _delete(_file('covers/$id.stamp'));
   }
 
+  // --- Books -------------------------------------------------------------------
+  //
+  // Each file has a stamp beside it: the `Last-Modified` it arrived with, or
+  // empty when the server gave none. A file is always moved into place before
+  // its stamp, so a crash in between leaves an old stamp (or none) on a new
+  // file, which costs one more download and never keeps a stale book.
+
+  File bookFile(int id) => _file('books/$id.epub');
+  File partFile(int id) => _file('books/$id.part');
+  File _nextFile(int id) => _file('books/$id.next');
+  File _bookStamp(int id) => _file('books/$id.stamp');
+  File _partStamp(int id) => _file('books/$id.part.stamp');
+  File _nextStamp(int id) => _file('books/$id.next.stamp');
+
+  bool hasBook(int id) => bookFile(id).existsSync();
+
+  List<int> get downloadedBookIds => [
+    for (final f in _list('books'))
+      if (f.path.endsWith('.epub'))
+        ?int.tryParse(f.path.split('/').last.split('.').first),
+  ];
+
+  /// The date of the newest copy held, waiting or not.
+  String? bookStamp(int id) =>
+      _readText(_nextFile(id).existsSync() ? _nextStamp(id) : _bookStamp(id));
+
+  String? partStamp(int id) => _readText(_partStamp(id));
+
+  int partLength(int id) {
+    try {
+      final f = partFile(id);
+      return f.existsSync() ? f.lengthSync() : 0;
+    } on FileSystemException {
+      return 0;
+    }
+  }
+
+  /// Begin a file from its first byte. The old bytes go before the new stamp is
+  /// written, so the two can never be paired up.
+  void startPart(int id, String stamp) {
+    dropPart(id);
+    _writeString(_partStamp(id), stamp);
+  }
+
+  void dropPart(int id) {
+    _delete(partFile(id));
+    _delete(_partStamp(id));
+  }
+
+  /// The part is whole and checked: put it in place. With [hold] and a copy
+  /// already there, it waits for [promoteBook].
+  void installPart(int id, {bool hold = false}) {
+    final waits = hold && hasBook(id);
+    partFile(id).renameSync((waits ? _nextFile(id) : bookFile(id)).path);
+    _move(_partStamp(id), waits ? _nextStamp(id) : _bookStamp(id));
+    if (!waits) {
+      _delete(_nextFile(id));
+      _delete(_nextStamp(id));
+    }
+  }
+
+  /// Swap in a newer file that was waiting for the reader to close.
+  void promoteBook(int id) {
+    if (!_nextFile(id).existsSync()) return;
+    _move(_nextFile(id), bookFile(id));
+    _move(_nextStamp(id), _bookStamp(id));
+  }
+
+  /// One book of the cached shelf as the server sent it, unsent mark applied.
+  Map<String, dynamic>? readBookJson(int id) {
+    final json = _readJson(_file('library.json'));
+    if (json is! List) return null;
+    for (final e in json) {
+      if (e is Map<String, dynamic> && e['id'] == id) {
+        final mark = pendingFinished()[id];
+        return {...e, if (mark != null) 'finished': mark.finished};
+      }
+    }
+    return null;
+  }
+
   // --- Files ---------------------------------------------------------------------
+
+  static String? _readText(File f) {
+    try {
+      return f.existsSync() ? f.readAsStringSync() : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static void _move(File from, File to) {
+    try {
+      if (from.existsSync()) from.renameSync(to.path);
+    } on FileSystemException {
+      // See the note on stamps above: the pair is fetched again.
+    }
+  }
 
   List<File> _list(String sub) {
     try {

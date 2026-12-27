@@ -2,6 +2,8 @@
 // (LYCM-172). "Airplane mode" is a transport that fails at once; "no signal" is
 // one that never answers.
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,7 +13,11 @@ import 'package:http/testing.dart';
 import 'package:lyceum/api/api_providers.dart';
 import 'package:lyceum/app.dart';
 import 'package:lyceum/auth/session_store.dart';
+import 'package:lyceum/features/reader/loopback_server.dart';
+import 'package:lyceum/features/reader/reader_providers.dart';
 import 'package:lyceum/features/reader/reader_screen.dart';
+import 'package:lyceum/offline/offline_providers.dart';
+import 'package:lyceum/offline/offline_store.dart';
 import 'package:lyceum/prefs/prefs.dart';
 import 'package:lyceum/theme/lyceum_colors.dart';
 import 'package:lyceum/theme/lyceum_theme.dart';
@@ -20,6 +26,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 
 import 'auth/auth_controller_test_support.dart';
 import 'library/library_harness.dart';
+import 'offline/fake_server.dart';
 
 const _cantReach = "Can't reach the library";
 
@@ -65,6 +72,15 @@ Future<void> _pump(
 Future<void> _wait(WidgetTester tester, int seconds) async {
   for (var i = 0; i < seconds; i++) {
     await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+/// Lets a chain of answers through without time passing to speak of. The end of
+/// an `await for` waits on a future outside the fake clock, hence the real turns.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
   }
 }
 
@@ -143,57 +159,174 @@ void main() {
     });
   }
 
-  testWidgets('a page load that stalls gives up, and Retry loads it again', (
-    tester,
-  ) async {
-    await _pump(tester, _reader(), _online);
-    await _wait(tester, 1);
-    expect(webView.loads, 1);
+  group('the reader', () {
+    late Directory root;
+    late FakeServer server;
+    setUp(() {
+      root = tempRoot();
+      server = FakeServer();
+    });
+    tearDown(() => root.deleteSync(recursive: true));
 
-    // Progress keeps a slow load alive…
-    await _wait(tester, 20);
-    webView.delegate!.onProgress!(40);
-    await _wait(tester, 20);
-    expect(find.text(_cantReach), findsNothing);
+    Future<void> open(WidgetTester tester, {bool built = true}) async {
+      SharedPreferences.setMockInitialValues({
+        'lyceum.server_url': 'http://lib.test',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            prefsProvider.overrideWithValue(prefs),
+            tokenStoreProvider.overrideWithValue(FakeTokenStore('tok-ada')),
+            initialSessionTokenProvider.overrideWithValue('tok-ada'),
+            httpClientProvider.overrideWithValue(server.transport),
+            offlineRootProvider.overrideWithValue(root),
+            loopbackServerProvider.overrideWithValue(_FakeLoopback()),
+            readerBundleProvider.overrideWith(
+              (ref) => ReaderBundle(
+                files: {if (built) 'index.html'},
+                read: (_) async => Uint8List(0),
+              ),
+            ),
+          ],
+          child: _reader(),
+        ),
+      );
+      await _settle(tester);
+    }
 
-    // …silence does not.
-    await _wait(tester, 11);
-    expect(find.text(_cantReach), findsOneWidget);
+    testWidgets('downloads the book, then loads the page from the device', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(webView.urls, ['http://127.0.0.1:41780/reader/1']);
+      expect(webView.cookies.single.domain, '127.0.0.1');
+      expect(webView.cleared, 1);
+      expect(
+        OfflineStore.unlocked(root, 'http://lib.test', 'tok-ada')!.hasBook(1),
+        isTrue,
+      );
 
-    await tester.tap(find.text('Retry'));
-    await _wait(tester, 1);
-    expect(webView.loads, 2);
-    webView.delegate!.onPageFinished!('http://lib.test/reader/1');
-    await _wait(tester, 40);
-    expect(find.text(_cantReach), findsNothing);
-    expect(find.text('Finding your place…'), findsNothing);
-    await _drain(tester);
+      // Next time, with nothing answering at all, it does not even wait.
+      server.silent = true;
+      server.requests.clear();
+      await open(tester);
+      expect(webView.loads, 2);
+      expect(server.requests.where((r) => r.endsWith('/file')), isEmpty);
+      await _drain(tester);
+    });
+
+    testWidgets('a book not on the device and no signal: says so', (
+      tester,
+    ) async {
+      await open(tester);
+      server.down = true;
+      OfflineStore.unlocked(
+        root,
+        'http://lib.test',
+        'tok-ada',
+      )!.bookFile(1).deleteSync();
+      await open(tester);
+      expect(find.text(_cantReach), findsOneWidget);
+      expect(webView.loads, 1);
+
+      server.down = false;
+      await tester.tap(find.text('Retry'));
+      await _settle(tester);
+      expect(webView.loads, 2);
+      await _drain(tester);
+    });
+
+    testWidgets('a deleted book and a damaged one are not a lost signal', (
+      tester,
+    ) async {
+      server.files.remove(1);
+      await open(tester);
+      expect(find.text("This book won't open"), findsOneWidget);
+      expect(find.text('It is no longer in the library.'), findsOneWidget);
+
+      server.files[1] = ([1, 2, 3], '');
+      await tester.tap(find.text('Retry'));
+      await _settle(tester);
+      expect(find.text('The file that arrived is damaged.'), findsOneWidget);
+      expect(find.text(_cantReach), findsNothing);
+      await _drain(tester);
+    });
+
+    testWidgets('a build without its reader page says so', (tester) async {
+      await open(tester, built: false);
+      expect(find.textContaining('missing its reader page'), findsOneWidget);
+      expect(webView.loads, 0);
+      await _drain(tester);
+    });
+
+    testWidgets('a page load that stalls gives up, and Retry loads it again', (
+      tester,
+    ) async {
+      await open(tester);
+
+      // Progress keeps a slow load alive…
+      await _wait(tester, 20);
+      webView.delegate!.onProgress!(40);
+      await _wait(tester, 20);
+      expect(find.text("This book won't open"), findsNothing);
+
+      // …silence does not.
+      await _wait(tester, 11);
+      expect(find.text("This book won't open"), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await _settle(tester);
+      expect(webView.loads, 2);
+      webView.delegate!.onPageFinished!('http://127.0.0.1:41780/reader/1');
+      await _wait(tester, 40);
+      expect(find.text("This book won't open"), findsNothing);
+      expect(find.text('Finding your place…'), findsNothing);
+      await _drain(tester);
+    });
+
+    testWidgets('only its own origin may be navigated to', (tester) async {
+      await open(tester);
+      Future<NavigationDecision> go(String url) async =>
+          webView.delegate!.onNavigation!(
+            NavigationRequest(url: url, isMainFrame: false),
+          );
+      expect(
+        await go('http://127.0.0.1:41780/assets/a.js'),
+        NavigationDecision.navigate,
+      );
+      for (final url in [
+        'http://127.0.0.1:417800/x',
+        'http://127.0.0.1:41780.example.com/x',
+        'http://lib.test/reader/1',
+      ]) {
+        expect(await go(url), NavigationDecision.prevent, reason: url);
+      }
+      await _drain(tester);
+    });
   });
+}
 
-  testWidgets('a network error from the page says the server is unreachable', (
-    tester,
-  ) async {
-    await _pump(tester, _reader(), _online);
-    await _wait(tester, 1);
-    webView.delegate!.onError!(
-      const WebResourceError(
-        errorCode: -2,
-        description: 'net::ERR_INTERNET_DISCONNECTED',
-        isForMainFrame: true,
-      ),
-    );
-    await _wait(tester, 1);
-
-    expect(find.text(_cantReach), findsOneWidget);
-    await _drain(tester);
-  });
+class _FakeLoopback extends LoopbackServer {
+  @override
+  Future<String> open(ReaderBundle bundle, ReaderSession session) async =>
+      'http://127.0.0.1:41780';
 }
 
 // --- A WebView that records what it was asked to do and answers nothing ------
 
 class _FakeWebViewPlatform extends WebViewPlatform {
-  int loads = 0;
+  final urls = <String>[];
+  final cookies = <WebViewCookie>[];
+  int cleared = 0;
+  int get loads => urls.length;
   _FakeDelegate? delegate;
+
+  @override
+  PlatformWebViewCookieManager createPlatformCookieManager(
+    PlatformWebViewCookieManagerCreationParams params,
+  ) => _FakeCookies(this, params);
 
   @override
   PlatformWebViewController createPlatformWebViewController(
@@ -235,13 +368,26 @@ class _FakeController extends PlatformWebViewController {
   Future<void> addJavaScriptChannel(JavaScriptChannelParams params) async {}
 
   @override
-  Future<void> loadRequest(LoadRequestParams params) async => platform.loads++;
+  Future<void> loadRequest(LoadRequestParams params) async =>
+      platform.urls.add('${params.uri}');
+
+  @override
+  Future<void> clearLocalStorage() async => platform.cleared++;
 
   @override
   Future<void> runJavaScript(String javaScript) async {}
+}
+
+class _FakeCookies extends PlatformWebViewCookieManager {
+  _FakeCookies(this.platform, super.params) : super.implementation();
+  final _FakeWebViewPlatform platform;
 
   @override
-  Future<void> reload() async => platform.loads++;
+  Future<bool> clearCookies() async => false;
+
+  @override
+  Future<void> setCookie(WebViewCookie cookie) async =>
+      platform.cookies.add(cookie);
 }
 
 class _FakeDelegate extends PlatformNavigationDelegate {
@@ -249,6 +395,7 @@ class _FakeDelegate extends PlatformNavigationDelegate {
   PageEventCallback? onPageFinished;
   ProgressCallback? onProgress;
   WebResourceErrorCallback? onError;
+  NavigationRequestCallback? onNavigation;
 
   @override
   Future<void> setOnPageStarted(PageEventCallback onPageStarted) async {}
@@ -267,8 +414,8 @@ class _FakeDelegate extends PlatformNavigationDelegate {
 
   @override
   Future<void> setOnNavigationRequest(
-    NavigationRequestCallback onNavigationRequest,
-  ) async {}
+    NavigationRequestCallback callback,
+  ) async => onNavigation = callback;
 }
 
 class _FakeWidget extends PlatformWebViewWidget {

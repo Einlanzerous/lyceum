@@ -66,10 +66,6 @@ class LyceumClient {
   String coverUrl(int id) => '$baseUrl/books/$id/cover';
   String bookFileUrl(int id) => '$baseUrl/books/$id/file';
 
-  /// The backend-served epub.js reader page for a book. Loaded in the WebView
-  /// reader; same-origin with the API, so sync just works.
-  String readerUrl(int id) => '$baseUrl/reader/$id';
-
   Never _throw(http.Response r) {
     final body = r.body.trim();
     throw ApiException(
@@ -299,6 +295,25 @@ class LyceumClient {
         headers: {'If-Modified-Since': ?ifModifiedSince},
       )
       .timeout(timeout);
+
+  /// `GET /books/{id}/file`, handed over as it arrives. [timeout] covers the
+  /// wait for an answer, not the transfer. Every status comes back as it is.
+  Future<http.StreamedResponse> openBookFile(
+    int id, {
+    Map<String, String> headers = const {},
+  }) {
+    final request = http.Request('GET', _uri('/books/$id/file'))
+      ..headers.addAll(headers);
+    final answer = _http.send(request);
+    return answer.timeout(
+      timeout,
+      onTimeout: () {
+        // Nobody will read it if it does come.
+        answer.then((r) => r.stream.listen(null).cancel()).ignore();
+        throw TimeoutException('No answer', timeout);
+      },
+    );
+  }
 
   /// `POST /upload` — multipart, field name `file`. A 409 means the book is
   /// already on the shelf, or is a different file of one that is (LYCM-113);

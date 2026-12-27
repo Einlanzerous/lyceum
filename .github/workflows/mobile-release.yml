@@ -91,6 +91,16 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
+      # The reader page is built from web/ into the app's assets (LYCM-178).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14" # as web.yml pins it
+      - name: Build the bundled reader
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build:embedded
+
       - run: flutter pub get
 
       - name: build signed APK + AAB

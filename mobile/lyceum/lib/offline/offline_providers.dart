@@ -8,6 +8,7 @@ import '../api/models.dart';
 import '../api/server_store.dart';
 import '../auth/auth_controller.dart';
 import '../auth/session_store.dart';
+import 'book_downloads.dart';
 import 'offline_store.dart';
 import 'offline_sync.dart';
 
@@ -58,6 +59,20 @@ class CoverRevision extends Notifier<int> {
 final coverRevisionProvider = NotifierProvider<CoverRevision, int>(
   CoverRevision.new,
 );
+
+/// The signed-in user's downloads. One instance per store, so two screens asking
+/// for a book share one transfer. A session ending stops whatever is running.
+final bookDownloadsProvider = Provider<BookDownloads?>((ref) {
+  final store = ref.watch(offlineStoreProvider);
+  if (store == null) return null;
+  var live = true;
+  ref.onDispose(() => live = false);
+  return BookDownloads(
+    store: store,
+    client: ref.watch(lyceumClientProvider),
+    isCurrent: () => live,
+  );
+});
 
 /// Drives [OfflineSync] for whoever is signed in: single flight, and a backoff
 /// timer while the app is open with something unsent. Nothing is sent while it
@@ -164,6 +179,9 @@ class OfflineController {
       await active.refreshResumePoints(books);
       if (await active.revalidateCovers()) {
         _ref.read(coverRevisionProvider.notifier).bump();
+      }
+      if (active.store == _ref.read(offlineStoreProvider)) {
+        await _ref.read(bookDownloadsProvider)?.revalidate();
       }
     } catch (_) {
       // Upkeep only; the next refresh does it again. Also covers the app
