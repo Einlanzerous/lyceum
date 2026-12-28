@@ -233,6 +233,78 @@ void main() {
     },
   );
 
+  group('remove', () {
+    test('takes the file and nothing else', () async {
+      final d = downloads();
+      await d.ensure(1);
+      store.recordTurn(1, cfi: 'epubcfi(/6/4!/4/2:0)', progress: 0.4);
+      d.remove(1);
+      expect(names(), isEmpty);
+      expect(store.positions()[1]!.turn!.unsent, isTrue);
+      await d.ensure(1);
+      expect(store.hasBook(1), isTrue);
+    });
+
+    test('does nothing while the reader has the book open', () async {
+      final d = downloads();
+      await d.ensure(1);
+      d.opened(1);
+      d.remove(1);
+      expect(store.hasBook(1), isTrue);
+      d.closed(1);
+      d.remove(1);
+      expect(store.hasBook(1), isFalse);
+    });
+
+    test('a refresh still running does not bring the file back', () async {
+      final d = downloads();
+      await d.ensure(1);
+      server.files[1] = (fakeEpub(fill: 66), _later);
+      final hold = server.holds['GET /books/1/file'] = Completer<void>();
+      final refresh = d.revalidate();
+      await pumpEventQueue();
+      d.remove(1);
+      expect(d.isDownloading(1), isFalse);
+      final again = d.ensure(1);
+      hold.complete();
+      await refresh;
+      await again;
+      expect(server.fileRequests, hasLength(3));
+      expect(onDisk(1), server.files[1]!.$1);
+      d.remove(1);
+      expect(names(), isEmpty);
+    });
+  });
+
+  test('removing books during a refresh leaves them off, and the rest are '
+      'still checked', () async {
+    server.files[3] = server.files[1]!;
+    final d = downloads();
+    for (final id in [1, 2, 3]) {
+      await d.ensure(id);
+    }
+    final [first, second, third] = store.downloadedBookIds;
+    final newer = fakeEpub(fill: 66);
+    for (final id in [1, 2, 3]) {
+      server.files[id] = (newer, _later);
+    }
+    final hold = server.holds['GET /books/$first/file'] = Completer<void>();
+    server.requests.clear();
+    final refresh = d.revalidate();
+    await pumpEventQueue();
+    d.remove(first);
+    d.remove(second);
+    hold.complete();
+    await refresh;
+
+    expect(store.downloadedBookIds, [third]);
+    expect(onDisk(third), newer);
+    expect(server.requests, [
+      'GET /books/$first/file',
+      'GET /books/$third/file',
+    ]);
+  });
+
   test('the zip check allows a comment and bytes in front', () {
     final f = File('${root.path}/x');
     bool opens(List<int> bytes) => opensAsZip(f..writeAsBytesSync(bytes));

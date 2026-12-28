@@ -27,6 +27,22 @@ class DownloadAbandoned implements Exception {
   String toString() => 'The download was stopped.';
 }
 
+/// Why a download failed, or null when it was the network.
+String? downloadFailure(Object error) {
+  const noSpace = 28; // ENOSPC
+  return switch (error) {
+    ApiException(statusCode: 401) => 'You have been signed out.',
+    ApiException(statusCode: 404) => 'It is no longer in the library.',
+    ApiException(:final message) => 'The library answered: $message',
+    FileSystemException(:final osError) =>
+      osError?.errorCode == noSpace
+          ? 'There is not enough space on this device.'
+          : 'It could not be saved on this device.',
+    DamagedBookException() || DownloadAbandoned() => '$error',
+    _ => null,
+  };
+}
+
 /// Sizes, times and outcomes only: no tokens, no titles.
 void _log(String message) => debugPrint('[lyceum-download] $message');
 
@@ -35,6 +51,7 @@ class BookDownloads {
     required this.store,
     required this.client,
     bool Function()? isCurrent,
+    this.onChange,
     this.retryDelays = const [
       Duration(seconds: 4),
       Duration(seconds: 8),
@@ -47,6 +64,9 @@ class BookDownloads {
   final LyceumClient client;
   final bool Function() _isCurrent;
 
+  /// A book started or stopped downloading, or its file was removed.
+  final void Function()? onChange;
+
   /// Waits between tries that got nowhere. A try that added bytes starts the
   /// count again.
   final List<Duration> retryDelays;
@@ -57,14 +77,35 @@ class BookDownloads {
 
   final _running = <int, Future<void>>{};
   final _open = <int, int>{};
+
+  /// Removed while a transfer for them was still running.
+  final _unwanted = <int>{};
   Future<void>? _revalidating;
 
   /// Have the book on disk, downloading it if it is not. Asking twice waits on
   /// the same transfer.
   Future<void> ensure(int id) async {
+    // A transfer that was called off still has to end before another starts.
+    while (_unwanted.contains(id)) {
+      await _running[id]?.catchError((_) {});
+    }
     if (store.hasBook(id)) return;
     await _single(id, refresh: false);
   }
+
+  bool isDownloading(int id) =>
+      _running.containsKey(id) && !_unwanted.contains(id) && !store.hasBook(id);
+
+  /// Take the file off the device. The book, its place and anything unsent
+  /// stay. Does nothing while the reader has it open.
+  void remove(int id) {
+    if (_open.containsKey(id)) return;
+    if (_running.containsKey(id)) _unwanted.add(id);
+    store.deleteBookFile(id);
+    onChange?.call();
+  }
+
+  bool _wanted(int id) => _isCurrent() && !_unwanted.contains(id);
 
   /// The reader has the book open: a newer file waits until it is closed.
   void opened(int id) {
@@ -92,6 +133,8 @@ class BookDownloads {
   Future<void> _revalidateAll() async {
     for (final id in store.downloadedBookIds) {
       if (!_isCurrent()) return;
+      // Removed since the pass began; asking would fetch it all over again.
+      if (!store.hasBook(id)) continue;
       // Nothing to compare against: the server gave no date for it.
       if (store.bookStamp(id) == '') continue;
       try {
@@ -101,6 +144,9 @@ class BookDownloads {
         continue;
       } on DamagedBookException {
         continue;
+      } on DownloadAbandoned {
+        // This book was removed. If the session ended, the loop stops above.
+        continue;
       } catch (_) {
         // The network, the disk, or the session. The next refresh asks again.
         return;
@@ -108,10 +154,19 @@ class BookDownloads {
     }
   }
 
-  Future<void> _single(int id, {required bool refresh}) =>
-      _running[id] ??= _download(id, refresh: refresh).whenComplete(() {
+  Future<void> _single(int id, {required bool refresh}) {
+    final running = _running[id];
+    if (running != null) return running;
+    final started = _running[id] = _download(id, refresh: refresh).whenComplete(
+      () {
         _running.remove(id);
-      });
+        _unwanted.remove(id);
+        onChange?.call();
+      },
+    );
+    onChange?.call();
+    return started;
+  }
 
   Future<void> _download(int id, {required bool refresh}) async {
     final clock = Stopwatch()..start();
@@ -149,7 +204,7 @@ class BookDownloads {
           rethrow;
         }
         await Future<void>.delayed(retryDelays[fruitless++]);
-        if (!_isCurrent()) throw const DownloadAbandoned();
+        if (!_wanted(id)) throw const DownloadAbandoned();
       }
     }
   }
@@ -179,7 +234,7 @@ class BookDownloads {
     );
     Future<void> discard() => response.stream.listen(null).cancel();
 
-    if (!_isCurrent()) {
+    if (!_wanted(id)) {
       await discard();
       throw const DownloadAbandoned();
     }
@@ -223,7 +278,7 @@ class BookDownloads {
     var received = held;
     try {
       await for (final chunk in response.stream.timeout(stallLimit)) {
-        if (!_isCurrent()) throw const DownloadAbandoned();
+        if (!_wanted(id)) throw const DownloadAbandoned();
         file.writeFromSync(chunk);
         received += chunk.length;
       }
@@ -231,7 +286,7 @@ class BookDownloads {
     } finally {
       file.closeSync();
     }
-    if (!_isCurrent()) throw const DownloadAbandoned();
+    if (!_wanted(id)) throw const DownloadAbandoned();
     if (total != null && received < total) {
       throw const HttpException('The transfer ended early');
     }

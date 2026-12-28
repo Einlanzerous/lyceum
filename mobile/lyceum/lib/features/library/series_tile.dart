@@ -8,6 +8,7 @@ import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
 import '../../widgets/breakpoints.dart';
 import '../../widgets/cover_image.dart';
+import '../../widgets/download_badge.dart';
 import 'book_card.dart';
 import 'book_selection.dart';
 import 'shelf.dart';
@@ -252,6 +253,12 @@ class _SeriesSheet extends ConsumerWidget {
     // Captured up front so it stays valid after the confirm dialog's await.
     final sheetNav = Navigator.of(context);
     void closeSheet() => sheetNav.pop();
+    // A download outlasts the menu, so the sheet may be gone by the time it
+    // fails. Only pop what is still this sheet.
+    final sheetRoute = ModalRoute.of(context);
+    void uncoverMessage() {
+      if (sheetRoute?.isCurrent ?? false) sheetNav.pop();
+    }
 
     // Unfolded, picking a volume selects it in the detail pane instead of
     // opening the reader. Resolved before the pop: the sheet's own context and
@@ -349,6 +356,7 @@ class _SeriesSheet extends ConsumerWidget {
                       ref,
                       b,
                       onSettled: closeSheet,
+                      onDownloadFailed: uncoverMessage,
                     ),
                   );
                 },
@@ -394,12 +402,23 @@ class _MemberRow extends StatelessWidget {
               child: SizedBox(
                 width: 34,
                 height: 50,
-                child: coverUrl != null
-                    ? CoverImage(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (coverUrl != null)
+                      CoverImage(
                         url: coverUrl!,
                         fallback: ColoredBox(color: lyc.surfaceRaised),
                       )
-                    : ColoredBox(color: lyc.surfaceRaised),
+                    else
+                      ColoredBox(color: lyc.surfaceRaised),
+                    Positioned(
+                      right: 2,
+                      bottom: 2,
+                      child: DownloadBadge(bookId: book.id, size: 16),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 12),

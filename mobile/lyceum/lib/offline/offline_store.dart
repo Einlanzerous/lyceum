@@ -597,6 +597,19 @@ class OfflineStore {
     }
   }
 
+  /// Everything held of a book's file, whole, partial or waiting.
+  void deleteBookFile(int id) {
+    dropPart(id);
+    for (final f in [
+      _nextFile(id),
+      _nextStamp(id),
+      bookFile(id),
+      _bookStamp(id),
+    ]) {
+      _delete(f);
+    }
+  }
+
   /// Swap in a newer file that was waiting for the reader to close.
   void promoteBook(int id) {
     if (!_nextFile(id).existsSync()) return;

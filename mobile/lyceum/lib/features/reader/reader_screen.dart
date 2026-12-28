@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../api/client.dart';
 import '../../api/device.dart';
 import '../../auth/auth_controller.dart';
 import '../../offline/book_downloads.dart';
@@ -186,26 +184,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       if (!mounted) return;
       _watchForStall();
       await _controller.loadRequest(Uri.parse('$origin/reader/$id'));
-    } on ApiException catch (e) {
-      _fail(switch (e.statusCode) {
-        401 => 'You have been signed out.',
-        404 => 'It is no longer in the library.',
-        _ => 'The library answered: ${e.message}',
-      });
-    } on FileSystemException catch (e) {
-      const noSpace = 28; // ENOSPC
-      _fail(
-        e.osError?.errorCode == noSpace
-            ? 'There is not enough space on this device.'
-            : 'It could not be saved on this device.',
-      );
-    } on DamagedBookException catch (e) {
-      _fail('$e');
-    } on DownloadAbandoned catch (e) {
-      _fail('$e');
     } on PlatformException catch (e) {
       _fail(e.message ?? e.code);
     } catch (e) {
+      final reason = downloadFailure(e);
+      if (reason != null) return _fail(reason);
       // What is left is the network: refused, dropped, or silent.
       debugPrint('[lyceum-reader] could not open: ${e.runtimeType}');
       _fail(kUnreachableBody, unreachable: true);
