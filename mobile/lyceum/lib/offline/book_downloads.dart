@@ -93,7 +93,8 @@ class BookDownloads {
     await _single(id, refresh: false);
   }
 
-  bool isDownloading(int id) => _running.containsKey(id) && !store.hasBook(id);
+  bool isDownloading(int id) =>
+      _running.containsKey(id) && !_unwanted.contains(id) && !store.hasBook(id);
 
   /// Take the file off the device. The book, its place and anything unsent
   /// stay. Does nothing while the reader has it open.
@@ -132,6 +133,8 @@ class BookDownloads {
   Future<void> _revalidateAll() async {
     for (final id in store.downloadedBookIds) {
       if (!_isCurrent()) return;
+      // Removed since the pass began; asking would fetch it all over again.
+      if (!store.hasBook(id)) continue;
       // Nothing to compare against: the server gave no date for it.
       if (store.bookStamp(id) == '') continue;
       try {
@@ -140,6 +143,9 @@ class BookDownloads {
         // Its own refusal; the shelf decides whether the book is gone.
         continue;
       } on DamagedBookException {
+        continue;
+      } on DownloadAbandoned {
+        // This book was removed. If the session ended, the loop stops above.
         continue;
       } catch (_) {
         // The network, the disk, or the session. The next refresh asks again.
