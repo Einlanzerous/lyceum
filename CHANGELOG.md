@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.18.0](https://github.com/Einlanzerous/lyceum/compare/v1.17.0...v1.18.0) (2026-12-28)
+
+
+### Features
+
+* **mobile:** cached shelf, session and offline queue on Android (LYCM-177) ([#131](https://github.com/Einlanzerous/lyceum/issues/131)) ([417625f](https://github.com/Einlanzerous/lyceum/commit/417625f5c3dbe31bdc486a8d6062ad3f324b46ac))
+* **mobile:** open and keep reading a downloaded book with no signal (LYCM-178) ([#133](https://github.com/Einlanzerous/lyceum/issues/133)) ([bc8793e](https://github.com/Einlanzerous/lyceum/commit/bc8793e580fae9e3a24da5ad5c3a715162ea9103))
+* **mobile:** show downloaded books, and download or remove one by long press (LYCM-184) ([#134](https://github.com/Einlanzerous/lyceum/issues/134)) ([75c4d66](https://github.com/Einlanzerous/lyceum/commit/75c4d660caa2e3d6a6b3db440c4aa981dd9e0b32))
+
 ## [1.17.0](https://github.com/Einlanzerous/lyceum/compare/v1.16.0...v1.17.0) (2026-12-19)
 
 
