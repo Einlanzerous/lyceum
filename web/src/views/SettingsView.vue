@@ -103,9 +103,10 @@ async function signOut(): Promise<void> {
   signingOut.value = true
   try {
     await auth.signOut()
-    await router.push('/sign-in')
   } finally {
     signingOut.value = false
+    // This device is signed out even when the server could not be told.
+    await router.push('/sign-in')
   }
 }
 

@@ -69,8 +69,12 @@ async function go(path: string): Promise<void> {
 
 async function signOut(): Promise<void> {
   open.value = false
-  await auth.signOut()
-  await router.push('/sign-in')
+  try {
+    await auth.signOut()
+  } finally {
+    // This device is signed out even when the server could not be told.
+    await router.push('/sign-in')
+  }
 }
 </script>
 

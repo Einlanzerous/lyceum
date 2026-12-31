@@ -12,17 +12,21 @@
 // enforcement on.
 //
 // So there, and only there, we fetch the bytes through apiFetch — which *can*
-// send the bearer token — and hand the <img> an object URL instead.
+// send the bearer token — and hand the <img> an object URL instead. It also keeps
+// each cover on the device, so the shelf has them with no signal (LYCM-180).
 
 import { reactive } from 'vue'
 import { isNativeShell, serverEpoch } from './base'
 import { coverUrl } from './client'
 import { apiFetch } from './http'
+import { currentOffline, type OfflineSession } from '@/offline/session'
 
 // A reactive map, so the plain-function call sites below re-render when a fetch
 // lands without any of them having to know this is asynchronous.
 const objectUrls = reactive(new Map<number, string>())
 const inFlight = new Set<number>()
+// Replaced on the server from here: the kept copy is known to be old.
+const outdated = new Set<number>()
 
 // Cap how many cover fetches are in flight at once (LYCM-96). In the native
 // shell every card fetches its own cover bytes through apiFetch as it mounts;
@@ -55,6 +59,22 @@ function scheduleCoverFetch(task: () => Promise<void>): void {
   else fetchQueue.push(run)
 }
 
+/** The kept cover, or one fetched now and kept. */
+async function coverFromDevice(offline: OfflineSession, id: number): Promise<Blob | null> {
+  if (!outdated.has(id)) {
+    const kept = await offline.store.readCover(id).catch(() => null)
+    if (kept) return new Blob([kept.bytes], { type: kept.type })
+  }
+  const blob = await offline.sync.fetchCover(id)
+  if (blob) outdated.delete(id)
+  return blob
+}
+
+async function coverFromServer(id: number): Promise<Blob | null> {
+  const res = await apiFetch(`/books/${id}/cover`)
+  return res.ok ? res.blob() : null
+}
+
 /**
  * The `src` for a book's cover.
  *
@@ -79,10 +99,9 @@ export function coverSrc(id: number): string {
       // the backend has changed.
       if (askedOf !== serverEpoch()) return
       try {
-        const res = await apiFetch(`/books/${id}/cover`)
-        if (!res.ok) return
-        const blob = await res.blob()
-        if (askedOf === serverEpoch()) objectUrls.set(id, URL.createObjectURL(blob))
+        const offline = currentOffline()
+        const blob = await (offline ? coverFromDevice(offline, id) : coverFromServer(id))
+        if (blob && askedOf === serverEpoch()) objectUrls.set(id, URL.createObjectURL(blob))
       } catch {
         // A cover that won't load is a placeholder, not an error worth surfacing.
       } finally {
@@ -99,6 +118,12 @@ export function coverSrc(id: number): string {
  * stable id.
  */
 export function invalidateCover(id: number): void {
+  outdated.add(id)
+  redrawCover(id)
+}
+
+/** Drop the drawn cover so the next render takes the newer one already kept. */
+export function redrawCover(id: number): void {
   const url = objectUrls.get(id)
   if (url) URL.revokeObjectURL(url)
   objectUrls.delete(id)
@@ -109,5 +134,6 @@ export function resetCovers(): void {
   for (const url of objectUrls.values()) URL.revokeObjectURL(url)
   objectUrls.clear()
   inFlight.clear()
+  outdated.clear()
   fetchQueue.length = 0
 }

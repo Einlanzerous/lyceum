@@ -9,7 +9,7 @@ import {
   updateDisplayName as renameApi,
   type User,
 } from '@/api/auth'
-import { hasBackend, isNativeShell } from '@/api/base'
+import { hasBackend, isNativeShell, serverEpoch } from '@/api/base'
 import { inferDeviceLabel } from '@/api/device'
 import {
   getSessionToken,
@@ -17,6 +17,13 @@ import {
   setUnauthorizedHandler,
   type SessionEndReason,
 } from '@/api/http'
+import {
+  closeOffline,
+  flushBeforeLeaving,
+  lockOffline,
+  openKept,
+  rememberAccount,
+} from '@/offline/session'
 import { takeLegacyProfileName } from '@/profile'
 
 /**
@@ -75,6 +82,9 @@ export const useAuthStore = defineStore('auth', {
     /**
      * Resolve who we are. Called once on boot, before the first render that
      * depends on it.
+     *
+     * The desktop app starts signed in from the account it kept, without waiting
+     * for the server, and asks behind it (LYCM-180).
      */
     async load(): Promise<void> {
       // A 401 from any request now surfaces the "signed out" sheet rather than a
@@ -90,8 +100,29 @@ export const useAuthStore = defineStore('auth', {
         return
       }
 
+      const kept = await openKept()
+      if (kept) {
+        this.user = kept
+        this.status = 'signedIn'
+        this.endedReason = null
+        // Unreachable is not signed out: only the server's own no ends a session.
+        this.resolve().catch(() => {})
+        return
+      }
+      await this.resolve()
+    },
+
+    /** Ask the server who this session is. */
+    async resolve(): Promise<void> {
+      const askedOf = serverEpoch()
+      const token = getSessionToken()
+      const wasSignedIn = this.status === 'signedIn'
       const user = await fetchMe()
+      // Signed in, out or elsewhere while this was in flight: the answer is about
+      // a session that is no longer the one in use.
+      if (askedOf !== serverEpoch() || token !== getSessionToken()) return
       if (user) {
+        await rememberAccount(user)
         this.user = user
         this.status = 'signedIn'
         this.endedReason = null
@@ -99,6 +130,12 @@ export const useAuthStore = defineStore('auth', {
         // pre-accounts local name would otherwise just vanish from the UI, since
         // the account still carries the migration's placeholder.
         await this.adoptLegacyName()
+        return
+      }
+
+      // Started from the kept account, and the server says no: a session ended.
+      if (wasSignedIn) {
+        this.sessionEnded(token ? 'expired' : 'removed')
         return
       }
 
@@ -129,6 +166,7 @@ export const useAuthStore = defineStore('auth', {
         }
       }
 
+      lockOffline()
       this.user = null
       this.status = 'signedOut'
     },
@@ -142,6 +180,7 @@ export const useAuthStore = defineStore('auth', {
       const label = (deviceLabel ?? '').trim() || inferDeviceLabel()
       const { user, session_token } = await redeemInvite(inviteToken, label)
       setSessionToken(session_token)
+      await rememberAccount(user)
       this.user = user
       this.status = 'signedIn'
       this.endedReason = null
@@ -158,6 +197,7 @@ export const useAuthStore = defineStore('auth', {
       const label = (deviceLabel ?? '').trim() || inferDeviceLabel()
       const { user, session_token } = await redeemPairingCode(code, label)
       setSessionToken(session_token)
+      await rememberAccount(user)
       this.user = user
       this.status = 'signedIn'
       this.endedReason = null
@@ -184,7 +224,7 @@ export const useAuthStore = defineStore('auth', {
       if (!isPlaceholder || current === local) return
 
       try {
-        this.user = await renameApi(local)
+        await this.rename(local)
       } catch {
         // Cosmetic. If it fails, the person keeps the server's name and can
         // rename in Settings — not worth blocking a successful sign-in over.
@@ -193,11 +233,20 @@ export const useAuthStore = defineStore('auth', {
 
     /** Rename yourself; the name follows you to every device. */
     async rename(displayName: string): Promise<void> {
-      this.user = await renameApi(displayName)
+      const token = getSessionToken()
+      const user = await renameApi(displayName)
+      // Signed out while this was in flight: there is nobody to rename.
+      if (token !== getSessionToken()) return
+      this.user = user
+      await rememberAccount(user)
     },
 
     /** Sign out — this device only. */
     async signOut(): Promise<void> {
+      // An explicit sign-out deletes the books and places kept on this device,
+      // after one try at sending what is still queued (LYCM-180).
+      await flushBeforeLeaving()
+      const deleteKept = closeOffline()
       try {
         await signOutApi()
       } finally {
@@ -208,12 +257,14 @@ export const useAuthStore = defineStore('auth', {
         this.user = null
         this.status = 'signedOut'
         this.endedReason = null
+        await deleteKept()
       }
     },
 
     /** A 401 came back from somewhere. Explain, don't just bounce. */
     sessionEnded(reason: SessionEndReason): void {
       if (this.status === 'signedOut') return // already handled; don't re-fire
+      lockOffline()
       setSessionToken('')
       this.user = null
       this.status = 'signedOut'

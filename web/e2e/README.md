@@ -63,3 +63,21 @@ rm $READY                                    # stops the host
 ```
 
 Upload a fresh `words` book for each run: the spec starts from its first page.
+
+## The desktop app with no server (`offline.spec.ts`)
+
+Runs the native build in a browser, on its own origin, with a small proxy in
+front of the backend that can go down or cut a transfer short (LYCM-180). The
+backend has to allow that origin:
+
+```sh
+LYCEUM_CORS_ORIGINS=http://localhost:5188 LYCEUM_ADDR=:8099 ... make -C .. run &
+bunx vite build --mode native --outDir /tmp/lyceum-native
+bunx vite preview --outDir /tmp/lyceum-native --port 5188 --strictPort &
+E2E_NATIVE_URL=http://localhost:5188 E2E_BACKEND=http://localhost:8099 \
+  E2E_WORDS_BOOK_ID=$E2E_WORDS_BOOK_ID bun run test:e2e offline
+```
+
+Upload a fresh `words` book for each run, and approve it (`curl -X POST
+http://localhost:8099/books/$ID/approve`): the spec starts from the shelf, and the
+ingest check holds the fixture for review.

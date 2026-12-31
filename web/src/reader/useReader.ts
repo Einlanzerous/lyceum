@@ -12,8 +12,8 @@ import ePub, { type Book, type Rendition } from 'epubjs'
 import type { Contents, Location } from 'epubjs'
 import { EpubCFI } from 'epubjs'
 import type { NavItem } from 'epubjs'
-import { apiFetch } from '@/api/http'
 import { clampProgress } from '@/api/progress'
+import { loadBookFile } from '@/offline/reading'
 import { useTheme } from '@/theme'
 import { FONT_SIZE_DEFAULT, readerCss, stepFontSize } from './theme'
 import { useReadingFont } from './readingFont'
@@ -220,14 +220,8 @@ export function useReader(
       return
     }
     try {
-      // Through apiFetch, not bare fetch: the EPUB is a gated route now (LYCM-801)
-      // and the Wails shell calls it cross-origin, where only the bearer header
-      // travels. epub.js never touches the network — it is handed the bytes.
-      const res = await apiFetch(`/books/${bookId}/file`)
-      if (!res.ok) throw new Error(`could not load book (${res.status})`)
-      const buffer = await res.arrayBuffer()
-
-      const b = ePub(buffer)
+      // epub.js never touches the network — it is handed the bytes.
+      const b = ePub(await loadBookFile(bookId))
       book.value = b
       const r = b.renderTo(host, {
         width: '100%',

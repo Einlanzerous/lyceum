@@ -11,6 +11,7 @@ import { setSessionToken } from './http'
 import { probeServer, unreachable, type ProbeResult } from './probe'
 import { useAuthStore } from '@/stores/auth'
 import { useLibraryStore } from '@/stores/library'
+import { flushBeforeLeaving, forgetServer } from '@/offline/session'
 
 const server = ref(getServerUrl())
 
@@ -62,9 +63,13 @@ let switching = false
 /**
  * Point the app at another server. Nothing is touched until the new one has
  * answered; only then is the session dropped and everything belonging to the old
- * server forgotten.
+ * server forgotten, down to the books kept on this device. `keepOffline` leaves
+ * those for a caller that may still go back; it calls forgetServer when it won't.
  */
-async function switchServer(input: string): Promise<SwitchResult> {
+async function switchServer(
+  input: string,
+  { keepOffline = false }: { keepOffline?: boolean } = {},
+): Promise<SwitchResult> {
   const url = canonicalServerUrl(input)
   if (!/^https?:\/\/[^/@]+(\/|$)/.test(url)) {
     return { ok: false, message: 'Enter a server URL starting with https://' }
@@ -84,12 +89,15 @@ async function switchServer(input: string): Promise<SwitchResult> {
       return { ok: false, message: unreachable(url) + kept }
     }
     const auth = useAuthStore()
+    const left = getServerUrl()
+    await flushBeforeLeaving()
     setSessionToken('')
     setServerUrl(url)
     server.value = getServerUrl()
     resetCovers()
     useLibraryStore().$reset()
     auth.$reset()
+    if (!keepOffline) await forgetServer(left)
     try {
       await auth.load()
     } catch {
