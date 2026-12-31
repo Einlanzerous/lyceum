@@ -36,7 +36,7 @@ jobs:
       WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
       WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
 
@@ -57,7 +57,7 @@ jobs:
         with:
           bun-version: "1.3.14"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # Pinned, not `stable` (LYCM-131) — keep in sync with wrappers.yml, which
           # explains why: Wails v2.10.1 cannot build under go1.27, and a release
