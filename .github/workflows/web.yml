@@ -20,7 +20,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Keep in sync with web/package.json's `packageManager` (the source of
       # truth), deploy/Dockerfile, wrappers.yml and windows-release.yml: a
       # newer bun's module resolution breaks vue-tsc on .vue imports.

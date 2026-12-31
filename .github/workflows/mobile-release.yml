@@ -45,7 +45,7 @@ jobs:
     env:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The tag when invoked by release.yml / workflow_dispatch. At release
           # time main HEAD == the tagged commit, but checking out the tag is

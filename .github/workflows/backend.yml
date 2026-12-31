@@ -49,11 +49,11 @@ jobs:
       TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/lyceum_test?sslmode=disable
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Decide whether the Go steps are applicable to this change. On a PR this
       # diffs against the base branch; on a main push, against the prior commit.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: changes
         with:
           filters: |
@@ -67,7 +67,7 @@ jobs:
       # go-version-file pins to the exact toolchain in go.mod (1.26.x, the same one
       # deploy/Dockerfile builds the shipped binary with — SERV-170); setup-go
       # caches the module + build cache keyed on go.sum.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.changes.outputs.go == 'true'
         with:
           go-version-file: go.mod
@@ -100,7 +100,7 @@ jobs:
   env-example:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: .env.example sets LYCEUM_AUTH explicitly
         run: |
           if ! grep -Eq '^LYCEUM_AUTH=(true|false)$' .env.example; then
@@ -115,6 +115,6 @@ jobs:
   architecture-map:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Architecture map is renderable, and say if it has gone stale (SERV-159)
         run: scripts/architecture-map-check.sh
