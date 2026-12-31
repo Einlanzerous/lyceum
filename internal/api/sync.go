@@ -54,6 +54,9 @@ func toPositionJSON(p store.ReadingPosition) positionJSON {
 // updated_at) is a no-op and the existing row is returned unchanged. When the
 // body omits updated_at it defaults to the server's current time, which always
 // wins. Across devices, GET resolves "latest" by the same updated_at ordering.
+//
+// A book that does not exist is a 404, which is what tells a client holding a
+// queued position to drop it (LYCM-171).
 func (a *API) handleSyncPut(w http.ResponseWriter, r *http.Request) {
 	var req syncRequest
 	dec := json.NewDecoder(r.Body)
@@ -91,6 +94,10 @@ func (a *API) handleSyncPut(w http.ResponseWriter, r *http.Request) {
 		Progress:  req.Progress,
 		UpdatedAt: req.UpdatedAt,
 	})
+	if errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "book not found", http.StatusNotFound)
+		return
+	}
 	if err != nil {
 		serverError(w, "upsert position", err)
 		return
