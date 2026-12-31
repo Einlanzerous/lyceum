@@ -117,8 +117,15 @@ class ReviewController extends AsyncNotifier<List<Book>> {
   }
 }
 
+/// No automatic retry (LYCM-175): Riverpod 3 reports loading for as long as it
+/// keeps retrying, so an unreachable server never said so. Pull to refresh is the
+/// retry, and a shelf that loads asks again too ([LibraryController]): the way to
+/// this screen is only shown once the queue is known.
 final reviewControllerProvider =
-    AsyncNotifierProvider<ReviewController, List<Book>>(ReviewController.new);
+    AsyncNotifierProvider<ReviewController, List<Book>>(
+      ReviewController.new,
+      retry: (_, _) => null,
+    );
 
 /// How many books are waiting, for the library's Review badge.
 ///
