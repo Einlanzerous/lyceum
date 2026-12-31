@@ -426,6 +426,43 @@ describe('without working storage', () => {
     })
     expect(new Uint8Array(await loadBookFile(1))).toEqual(epub(1000))
   })
+
+  describe('with a disk that takes no more', () => {
+    beforeEach(() => {
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError')
+      })
+    })
+
+    it('still shows the shelf the server sent', async () => {
+      server.books = [book(1), book(2), book(3)]
+      await useLibraryStore().load()
+      expect(useLibraryStore().books.map((b) => b.id)).toEqual([1, 2, 3])
+      expect(useLibraryStore().error).toBeNull()
+    })
+
+    it('still draws a cover', async () => {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      resetCovers()
+      coverSrc(1)
+      await vi.waitFor(() => expect(coverSrc(1)).toBe('blob:x'))
+      resetCovers()
+    })
+
+    it("still opens at the server's place, and sends turns", async () => {
+      server.positions.set(1, {
+        book_id: 1,
+        device_id: 'phone',
+        cfi: CFI(7),
+        progress: 0.7,
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+      expect(await openPositionSync(1).restore()).toBe(CFI(7))
+      await turnTo(1, CFI(8), 0.8)
+      expect(server.positions.get(1)?.cfi).toBe(CFI(8))
+    })
+  })
 })
 
 describe('the web build', () => {

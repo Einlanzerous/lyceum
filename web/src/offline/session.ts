@@ -86,7 +86,7 @@ export class OfflineSession {
 
   /**
    * After a shelf refresh: send the queue, then bring resume points, covers and
-   * downloaded files up to date. Resolves to the books whose cover changed.
+   * downloaded files up to date. `onCoversChanged` gets the books whose cover did.
    */
   async upkeep(books: Book[], onCoversChanged: (ids: number[]) => void): Promise<void> {
     try {

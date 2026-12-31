@@ -13,11 +13,25 @@ import {
 import { getDeviceId } from '@/api/device'
 import { apiFetch } from '@/api/http'
 import type { Book, Position } from '@/api/types'
+import { StorageError } from './db'
 import { latest, type FinishedMark, type KnownPosition, type OfflineStore } from './store'
 
 /** Counts and statuses only: no tokens, no titles. */
 function log(message: string): void {
   console.info(`[lyceum-offline] ${message}`)
+}
+
+/**
+ * Keep something the server just sent. A full disk or a broken database must not
+ * take that answer away from the reader, so a failed write is only reported.
+ */
+async function keep(what: string, write: Promise<void>): Promise<void> {
+  try {
+    await write
+  } catch (err) {
+    if (!(err instanceof StorageError)) throw err
+    console.warn(`[lyceum-offline] could not keep the ${what}:`, err.message)
+  }
 }
 
 /** What one flush did. `status` is the last refusal's HTTP status, if any. */
@@ -212,8 +226,8 @@ export class OfflineSync {
       }
       if (!this.isCurrent()) return books
       if (this.store.shelfEdits === edits) {
-        await this.store.saveLibrary(books)
-        return this.store.overlayFinished(books)
+        await keep('shelf', this.store.saveLibrary(books))
+        return this.store.overlayFinished(books).catch(() => books)
       }
       if (attempt === 3) {
         return (await this.store.readLibrary()) ?? this.store.overlayFinished(books)
@@ -282,7 +296,7 @@ export class OfflineSync {
     const bytes = await res.arrayBuffer()
     if (this.isCurrent()) {
       const lastModified = res.headers.get('last-modified') ?? ''
-      await this.store.saveCover(bookId, { bytes, type, lastModified })
+      await keep('cover', this.store.saveCover(bookId, { bytes, type, lastModified }))
     }
     return new Blob([bytes], { type })
   }

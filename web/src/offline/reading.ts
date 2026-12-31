@@ -1,7 +1,14 @@
 // What the reader page needs, from the device when it keeps books (the desktop
 // app, LYCM-180) and straight from the server when it does not.
 
-import { ApiError, getBook, putPosition, putPositionKeepalive, setBookFinished } from '@/api/client'
+import {
+  ApiError,
+  getBook,
+  getPosition,
+  putPosition,
+  putPositionKeepalive,
+  setBookFinished,
+} from '@/api/client'
 import { getDeviceId } from '@/api/device'
 import { apiFetch } from '@/api/http'
 import type { PositionInput } from '@/api/types'
@@ -9,6 +16,7 @@ import { createPositionSync, type PositionSync } from '@/reader/sync'
 import type { RelocateInfo } from '@/reader/useReader'
 import { StorageError } from './db'
 import { currentOffline, type OfflineSession } from './session'
+import { RESUME_BUDGET_MS, within } from './sync'
 
 /** A book's bytes. On the desktop, opening a book downloads it. */
 export async function loadBookFile(bookId: number): Promise<ArrayBuffer> {
@@ -105,8 +113,13 @@ export function createOfflinePositionSync(
       try {
         return (await offline.sync.resumePosition(bookId))?.cfi ?? null
       } catch (err) {
-        console.warn('[lyceum-offline] could not look up the place:', err)
-        return null
+        // Without the server's answer the book would open at its start, and the
+        // next page turn would overwrite the real place.
+        console.warn('[lyceum-offline] could not look up the place on the device:', err)
+        return within(RESUME_BUDGET_MS, getPosition(bookId, getDeviceId())).then(
+          (position) => position?.cfi ?? null,
+          () => null,
+        )
       }
     },
 
