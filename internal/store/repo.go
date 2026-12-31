@@ -287,11 +287,13 @@ func (s *Store) UpsertPosition(ctx context.Context, p ReadingPosition) (ReadingP
 // (older) write is a no-op. Either way the current winning row is returned.
 // Unlike UpsertPosition, this honours the client-supplied UpdatedAt rather than
 // stamping now(), so the /sync endpoint can resolve cross-device conflicts by
-// the clients' own clocks.
+// the clients' own clocks. Returns ErrNotFound if the book id is gone.
 func (s *Store) UpsertPositionLWW(ctx context.Context, p ReadingPosition) (ReadingPosition, error) {
+	// Sourcing the row from books rather than VALUES means a missing book id
+	// yields no row instead of a foreign-key error, as in SetBookFinished.
 	saved, err := scanPosition(s.pool.QueryRow(ctx,
 		`INSERT INTO reading_positions (book_id, user_id, device_id, cfi, progress, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		 SELECT id, $2, $3, $4, $5, $6 FROM books WHERE id = $1
 		 ON CONFLICT (book_id, user_id, device_id) DO UPDATE
 		   SET cfi = EXCLUDED.cfi,
 		       progress = EXCLUDED.progress,
@@ -303,8 +305,9 @@ func (s *Store) UpsertPositionLWW(ctx context.Context, p ReadingPosition) (Readi
 	case err == nil:
 		return saved, nil
 	case errors.Is(err, pgx.ErrNoRows):
-		// The WHERE guard rejected a stale write (incoming updated_at older than
-		// the stored row): the existing row wins. Return it unchanged.
+		// Either the WHERE guard rejected a stale write (incoming updated_at older
+		// than the stored row) and the existing row wins, or the book is gone and
+		// took its positions with it, which GetPosition reports as ErrNotFound.
 		return s.GetPosition(ctx, p.BookID, p.UserID, p.DeviceID)
 	default:
 		return ReadingPosition{}, fmt.Errorf("store: upsert position (lww): %w", err)

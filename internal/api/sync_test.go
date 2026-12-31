@@ -290,3 +290,37 @@ func TestSyncGetBadBookID(t *testing.T) {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
 }
+
+// TestSyncPutMissingBook covers both ways a book can be absent: an id that never
+// existed, and one deleted while a device still held an unsent position for it
+// (LYCM-182). Clients drop a queued position on 404 and keep it on anything else.
+func TestSyncPutMissingBook(t *testing.T) {
+	s := testStore(t)
+	book := seedBook(t, s, "sync-gone-hash", "Gone", "Nobody", nil)
+	srv := newServer(t, s)
+
+	put := func(id int64) *http.Response {
+		return putSync(t, srv.URL, map[string]any{
+			"book_id": id, "device_id": "device-a",
+			"cfi": "epubcfi(/6/4!/4/2/1:0)", "progress": 0.5,
+			"updated_at": time.Now().UTC(),
+		})
+	}
+
+	resp := put(book.ID)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT before delete = %d, want 200", resp.StatusCode)
+	}
+	if _, err := s.DeleteBook(context.Background(), book.ID); err != nil {
+		t.Fatalf("DeleteBook: %v", err)
+	}
+
+	for name, id := range map[string]int64{"deleted": book.ID, "never existed": book.ID + 1000} {
+		resp := put(id)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("PUT for a book that %s = %d, want 404", name, resp.StatusCode)
+		}
+	}
+}
