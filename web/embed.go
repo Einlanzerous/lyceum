@@ -48,35 +48,48 @@ func dist() fs.FS {
 // registered as the catch-all "/" route, with the specific API routes taking
 // precedence via the ServeMux.
 func Handler() http.Handler {
-	root := dist()
+	return newHandler(dist())
+}
+
+func newHandler(root fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(root))
+	texts := &textFiles{root: root}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clean := path.Clean(strings.TrimPrefix(r.URL.Path, "/"))
 		if clean == "." || clean == "" {
-			serveIndex(w, r, root)
+			serveIndex(w, r, texts)
 			return
 		}
 		// Serve the file if it exists in the bundle; otherwise SPA-fallback.
-		if f, err := root.Open(clean); err == nil {
-			_ = f.Close()
-			fileServer.ServeHTTP(w, r)
+		info, err := fs.Stat(root, clean)
+		if err != nil {
+			serveIndex(w, r, texts)
 			return
 		}
-		serveIndex(w, r, root)
+		// Vite puts a content hash in every name under assets/, so what is behind
+		// one never changes. The other files keep their names from build to build.
+		if info.Mode().IsRegular() && strings.HasPrefix(clean, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		// FileServer still answers for index.html, which it redirects to "/".
+		if info.Mode().IsRegular() && clean != "index.html" && texts.serve(w, r, clean) {
+			return
+		}
+		fileServer.ServeHTTP(w, r)
 	})
 }
 
 // serveIndex writes index.html as the SPA entry document. It is marked
 // no-cache: the document is tiny and must always reflect the current asset
 // hashes, while the hashed assets themselves are safely cacheable.
-func serveIndex(w http.ResponseWriter, r *http.Request, root fs.FS) {
-	data, err := fs.ReadFile(root, "index.html")
-	if err != nil {
+func serveIndex(w http.ResponseWriter, r *http.Request, texts *textFiles) {
+	if _, err := fs.Stat(texts.root, "index.html"); err != nil {
 		http.Error(w, "web UI not built", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(data)
+	if !texts.serve(w, r, "index.html") {
+		http.ServeFileFS(w, r, texts.root, "index.html")
+	}
 }
