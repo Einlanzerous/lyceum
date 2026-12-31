@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.18.1](https://github.com/Einlanzerous/lyceum/compare/v1.18.0...v1.18.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **android:** say when devices, household and review cannot load (LYCM-175) ([#140](https://github.com/Einlanzerous/lyceum/issues/140)) ([ce7d5f6](https://github.com/Einlanzerous/lyceum/commit/ce7d5f647f1e5489ffae0e6d4ecc279cf3b3f641))
+* **sync:** answer 404 when the synced book is gone (LYCM-182) ([#138](https://github.com/Einlanzerous/lyceum/issues/138)) ([903cd15](https://github.com/Einlanzerous/lyceum/commit/903cd152d79a43844918d40b03676bd433045dd1))
+* **web:** serve the app's assets compressed and cacheable (LYCM-173) ([#141](https://github.com/Einlanzerous/lyceum/issues/141)) ([e96e087](https://github.com/Einlanzerous/lyceum/commit/e96e08745cd0d1d00f0d45231aeb30f6bc891a0f))
+
 ## [1.18.0](https://github.com/Einlanzerous/lyceum/compare/v1.17.0...v1.18.0) (2026-12-28)
 
 
