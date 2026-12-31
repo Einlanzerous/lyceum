@@ -8,9 +8,10 @@ name: publish
 #
 #   push to main       :sha-<short> only. main is not a release, so it has no
 #                      version to claim and does not touch the tag that gets
-#                      deployed.
+#                      deployed to prod. Then :dev moves to the same image.
 #   push of a release  :latest and the semver pair (:1.12.0 and :1.12), all
-#   tag (v1.12.0)      from the one run that has a version to stamp. NOT
+#   tag (v1.12.0)      from the one run that has a version to stamp. Then
+#                      :dev moves to the same image. NOT
 #                      :sha-<short> — that is main's, and both runs share a
 #                      commit. release-please cuts these tags, and it does so
 #                      with a GitHub App token, so the push DOES create a
@@ -24,6 +25,9 @@ name: publish
 # :latest is deliberately the RELEASE image and not main's tip, because it is
 # the one construct-server deploys and /healthz has to answer for it (LYCM-121).
 # See the `flavor: latest=false` note on the meta step.
+#
+# :dev is what construct-server's dev tier runs: the newest merge, or a release
+# just after it is cut (LYCM-185). The `dev` job at the bottom is its only writer.
 on:
   push:
     branches: [main]
@@ -36,6 +40,9 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      semver: ${{ steps.ver.outputs.semver }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -144,7 +151,12 @@ jobs:
             type=sha,format=short,enable=${{ steps.ver.outputs.semver == '' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v6
+          # The label says exactly what /healthz says. Left alone, metadata-action
+          # labels a main build `sha-<short>` while the binary reports `dev`.
+          labels: |
+            org.opencontainers.image.version=${{ steps.ver.outputs.semver || 'dev' }}
+      - id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/Dockerfile
@@ -177,3 +189,91 @@ jobs:
             GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Point :dev at the image just pushed, then tell construct-server (LYCM-185).
+  #
+  # A RELEASE COMMIT HAS ONE WRITER OF :dev, THE TAG BUILD. That commit is built
+  # twice, unstamped by the main push and stamped by the tag push, and the two runs
+  # finish in either order. If both moved :dev, dev could end up reporting `dev` for
+  # a release that exists. So the main build stands aside when its commit changed
+  # .release-please-manifest.json, which only a release PR does.
+  #
+  # A release moves :dev even if a later merge got there first, so dev is seen
+  # running every release. Dev then stays on that release until the next merge.
+  dev:
+    name: move :dev
+    needs: image
+    if: github.ref == 'refs/heads/main' || needs.image.outputs.semver != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One at a time across main and tags, so the check and the move below cannot
+    # interleave with another run's.
+    concurrency:
+      group: publish-dev-tag
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/einlanzerous/lyceum
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move :dev
+        id: move
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          SEMVER: ${{ needs.image.outputs.semver }}
+        run: |
+          set -euo pipefail
+          echo "moved=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$SEMVER" ]; then
+            files="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.files[].filename')"
+            if grep -qx '.release-please-manifest.json' <<<"$files"; then
+              echo "::notice::$GITHUB_SHA is a release commit; its tag build moves :dev"
+              exit 0
+            fi
+            # Never backwards: builds of two merges can finish out of order.
+            if out="$(docker buildx imagetools inspect "$IMAGE:dev" --format '{{json .Image}}' 2>&1)"; then
+              current="$(jq -r '[.. | objects | .["org.opencontainers.image.revision"]? // empty] | first // empty' <<<"$out")"
+              if [ -z "$current" ]; then
+                echo "::error::$IMAGE:dev carries no revision label, so it cannot be ordered against this build"
+                exit 1
+              fi
+              status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$GITHUB_SHA" --jq .status)"
+              echo ":dev is $current; this build is $status"
+              if [ "$status" = behind ]; then
+                echo "::notice::$IMAGE:dev already has a newer commit; leaving it"
+                exit 0
+              fi
+            elif ! grep -qiE 'not found|manifest unknown' <<<"$out"; then
+              echo "::error::could not read $IMAGE:dev: $out"
+              exit 1
+            fi
+          fi
+          docker buildx imagetools create -t "$IMAGE:dev" "$IMAGE@$DIGEST"
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+      # Short-lived and scoped to construct-server; release.yml uses the same App.
+      - name: Mint construct-server dispatch token
+        id: dispatch-token
+        if: steps.move.outputs.moved == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: Einlanzerous
+          repositories: construct-server
+      # `deploy-dev`, never `image-updated`: prod's deploy.yml listens to that one.
+      # No `version`: construct-server reads it as a release claim, and it reads the
+      # real one off the image label anyway.
+      - name: Notify construct-server
+        if: steps.move.outputs.moved == 'true'
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ steps.dispatch-token.outputs.token }}
+          repository: Einlanzerous/construct-server
+          event-type: deploy-dev
+          client-payload: |
+            {"image": "lyceum", "repo": "lyceum", "sha": "${{ github.sha }}"}
