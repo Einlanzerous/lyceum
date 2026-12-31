@@ -192,11 +192,10 @@ describe('SignInView in the desktop shell (LYCM-168)', () => {
     const { wrapper, router } = await mountAt('/sign-in')
     await submit(wrapper, link)
     await button(wrapper, 'Connect').trigger('click')
-    await flushPromises()
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
 
     expect(getServerUrl()).toBe('https://lib.example')
     expect(authApi.redeemInvite).toHaveBeenCalledWith('lyc_link', expect.any(String))
-    expect(router.currentRoute.value.path).toBe('/')
   })
 
   it('goes back to the previous library when the key is refused', async () => {
@@ -207,6 +206,7 @@ describe('SignInView in the desktop shell (LYCM-168)', () => {
     await submit(wrapper, link)
     expect(wrapper.find('dialog').text()).toContain('old.example → lib.example')
     await button(wrapper, 'Connect').trigger('click')
+    await vi.waitFor(() => expect(authApi.redeemInvite).toHaveBeenCalled())
     await flushPromises()
 
     expect(getServerUrl()).toBe('https://old.example')

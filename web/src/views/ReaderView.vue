@@ -2,9 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useReader } from '@/reader/useReader'
-import { createPositionSync } from '@/reader/sync'
+import { isBookFinished, openPositionSync, saveFinished } from '@/offline/reading'
 import { useUnloadFlush } from '@/reader/useUnloadFlush'
-import { getBook, putPositionKeepalive, setBookFinished } from '@/api/client'
 import { formatProgress } from '@/api/progress'
 import { useTheme, type Theme } from '@/theme'
 import { useReadingFont } from '@/reader/readingFont'
@@ -37,16 +36,16 @@ const specimenFamily = computed(() => resolveFontFamily(font.value) ?? 'var(--fo
 
 // Finished (mark-as-read) state, fetched once so the gear shows the right label.
 const finished = ref(false)
-getBook(bookId.value)
-  .then((b) => {
-    finished.value = b.finished === true
+isBookFinished(bookId.value)
+  .then((is) => {
+    finished.value = is
   })
   .catch(() => {})
 async function toggleFinished(): Promise<void> {
   const next = !finished.value
   finished.value = next // optimistic
   try {
-    await setBookFinished(bookId.value, next)
+    await saveFinished(bookId.value, next)
   } catch {
     finished.value = !next // roll back
   }
@@ -56,7 +55,7 @@ const resumedVisible = ref(false)
 let resumedTimer: ReturnType<typeof setTimeout> | undefined
 
 // Position sync: restore on open, debounce-save each turn, flush on leave.
-const sync = createPositionSync(bookId.value, { putKeepalive: putPositionKeepalive })
+const sync = openPositionSync(bookId.value)
 const didResume = ref(false)
 
 // Layout: the unfolded Fold gets the wide single column (LYCM-151); everything

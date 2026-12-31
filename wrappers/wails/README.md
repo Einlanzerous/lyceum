@@ -2,7 +2,7 @@
 
 The Windows `.exe` shell for the Lyceum reader (LYCM-300). It hosts the **same**
 TypeScript SPA as the web build inside a native WebView2 window. It ships no
-backend — it is a thin client that talks to your Lyceum server over HTTP, so on
+backend — it is a client that talks to your Lyceum server over HTTP, so on
 first launch it asks for your server URL (Settings → Connection).
 
 ## How it fits together
@@ -86,6 +86,22 @@ any server URL and session an older build saved.
 Use `https`. Plain `http` works today because Wails serves the app from
 `http://wails.localhost`; a future Wails serving `https://wails.localhost` would
 block it as mixed content.
+
+## Reading with no server (LYCM-180)
+
+Opening a book downloads it. The app keeps downloaded books, covers, the shelf, the
+account and unsent page turns in the WebView's IndexedDB (`web/src/offline/`), keyed
+by server and user, and starts from them when the server does not answer. It follows
+the Android app's rules:
+
+- Page turns and read marks are written here first and sent when the server answers:
+  at start, when the window comes back, when the network returns, and on a timer.
+- A book deleted from the library leaves this device at the next refresh, and a
+  replaced file is downloaded again.
+- Signing out, or moving to another server, deletes what was kept. An expired session
+  keeps it, unopenable, until the same person signs in again.
+
+If IndexedDB does not work, the app logs a warning and reads from the server.
 
 ## Native shell (LYCM-305)
 

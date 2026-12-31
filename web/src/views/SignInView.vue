@@ -23,13 +23,14 @@ import {
   type InviteServer,
 } from '@/api/invite'
 import { inferDeviceLabel } from '@/api/device'
-import { getSavedServerUrl, isNativeShell } from '@/api/base'
+import { getSavedServerUrl, getServerUrl, isNativeShell } from '@/api/base'
 import { canonicalServerUrl, useServer } from '@/api/useServer'
 import { getSessionToken, setSessionToken } from '@/api/http'
 import ModalDialog from '@/components/ModalDialog.vue'
 import { peekLegacyProfileName } from '@/profile'
 import { isPlainEnter } from '@/library/keys'
 import { useAuthStore } from '@/stores/auth'
+import { forgetServer } from '@/offline/session'
 import ServerSettings from '@/components/ServerSettings.vue'
 import BrandMark from '@/components/BrandMark.vue'
 
@@ -128,8 +129,9 @@ async function confirmServer(): Promise<void> {
   pendingServer.value = null
   submitting.value = true
   const previous = { url: getSavedServerUrl(), token: getSessionToken() }
+  const left = getServerUrl()
   try {
-    const result = await switchServer(next.origin)
+    const result = await switchServer(next.origin, { keepOffline: true })
     if (!result.ok) {
       serverProblem.value = result.message
       return
@@ -138,6 +140,8 @@ async function confirmServer(): Promise<void> {
       save(previous.url)
       setSessionToken(previous.token)
       auth.$reset()
+    } else if (result.changed) {
+      await forgetServer(left)
     }
   } finally {
     submitting.value = false

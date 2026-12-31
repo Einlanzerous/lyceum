@@ -1,16 +1,19 @@
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 import { serverEpoch } from '@/api/base'
 import {
   ApiError,
   type BookPatch,
   deleteBook,
   listLibrary,
-  setBookFinished,
   updateBook,
   uploadBook,
 } from '@/api/client'
 import type { Book } from '@/api/types'
+import { redrawCover } from '@/api/coverSrc'
 import { applySaved } from '@/library/bookDraft'
+import { saveFinished } from '@/offline/reading'
+import { currentOffline } from '@/offline/session'
 
 /** Outcome of an upload attempt, so the view can message each case distinctly. */
 export type UploadResult =
@@ -30,6 +33,13 @@ interface LibraryState {
   error: string | null
 }
 
+/** Keep an edit on the desktop app's own copy of the shelf, if it has one. */
+async function keepBook(book: Book): Promise<void> {
+  await currentOffline()
+    ?.store.keepBook({ ...toRaw(book) })
+    .catch(() => {})
+}
+
 export const useLibraryStore = defineStore('library', {
   state: (): LibraryState => ({
     books: [],
@@ -38,17 +48,34 @@ export const useLibraryStore = defineStore('library', {
   }),
 
   actions: {
-    /** Load (or reload) the full library. */
+    /**
+     * Load (or reload) the full library. The desktop app shows the shelf it kept
+     * at once and refreshes behind it; a refresh that fails leaves it standing
+     * (LYCM-180).
+     */
     async load(): Promise<void> {
-      this.loading = true
+      const askedOf = serverEpoch()
+      const offline = currentOffline()
       this.error = null
+      this.loading = true
+      let shown = false
       try {
-        const askedOf = serverEpoch()
-        const books = await listLibrary()
+        if (offline) {
+          const kept = await offline.store.readLibrary().catch(() => null)
+          if (askedOf !== serverEpoch()) return
+          if (kept) {
+            this.books = kept
+            this.loading = false
+            shown = true
+          }
+        }
+        const books = await (offline ? offline.sync.fetchShelf() : listLibrary())
         // Late answer from a server we have since left.
         if (askedOf !== serverEpoch()) return
         this.books = books
+        void offline?.upkeep(books, (ids) => ids.forEach(redrawCover))
       } catch (err) {
+        if (shown || askedOf !== serverEpoch()) return
         this.error = err instanceof Error ? err.message : 'failed to load library'
       } finally {
         this.loading = false
@@ -66,6 +93,7 @@ export const useLibraryStore = defineStore('library', {
         // Defensive: avoid a duplicate tile if the book somehow already shows.
         if (!this.books.some((b) => b.id === book.id)) {
           this.books = [book, ...this.books]
+          await keepBook(book)
         }
         return { kind: 'added', book }
       } catch (err) {
@@ -85,7 +113,7 @@ export const useLibraryStore = defineStore('library', {
       const prev = book?.finished
       if (book) book.finished = finished
       try {
-        await setBookFinished(bookId, finished)
+        await saveFinished(bookId, finished)
       } catch (err) {
         if (book) book.finished = prev
         throw err
@@ -114,6 +142,9 @@ export const useLibraryStore = defineStore('library', {
         }
         throw err
       }
+      await currentOffline()
+        ?.store.removeBook(bookId)
+        .catch(() => {})
     },
 
     /**
@@ -125,7 +156,9 @@ export const useLibraryStore = defineStore('library', {
     async updateDetails(bookId: number, patch: BookPatch): Promise<void> {
       const saved = await updateBook(bookId, patch)
       const book = this.books.find((b) => b.id === bookId)
-      if (book) applySaved(book, saved)
+      if (!book) return
+      applySaved(book, saved)
+      await keepBook(book)
     },
 
     /** Upload several files, returning a result per file in input order. */
