@@ -161,7 +161,7 @@ guard. A new per-book lookup inside a library loop belongs in a batch.
   `/sync` and the book routes must stay backward compatible.
 - **Merging does not deploy to production.** A merge to main publishes
   `:sha-<short>` — that tag is main's alone, so it always names an unstamped
-  build — and moves `:dev`, which only the dev tier runs. `:latest`
+  build — and moves `:dev`, the tag published for the dev tier. `:latest`
   is the RELEASE image, published only by the release tag build (a bare-semver
   `v*` tag; a prerelease or hand-cut tag moves nothing), and production only
   moves on a construct-server deploy dispatch. Do not describe a merge as

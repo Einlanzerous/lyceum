@@ -26,8 +26,9 @@ name: publish
 # the one construct-server deploys and /healthz has to answer for it (LYCM-121).
 # See the `flavor: latest=false` note on the meta step.
 #
-# :dev is what construct-server's dev tier runs: the newest merge, or a release
-# just after it is cut (LYCM-185). The `dev` job at the bottom is its only writer.
+# :dev is published for construct-server's dev tier: the newest merge, or a release
+# just after it is cut (LYCM-185). Dev runs it once DEV_LYCEUM_TAG there says `dev`.
+# The `dev` job at the bottom is its only writer.
 on:
   push:
     branches: [main]
