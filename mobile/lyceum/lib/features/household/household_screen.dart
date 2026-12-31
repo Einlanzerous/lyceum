@@ -10,10 +10,15 @@ import '../../auth/invite_flow.dart';
 import '../../auth/relative_time.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
+import '../../widgets/ask_again.dart';
 import '../../widgets/lyc_sheet.dart';
 
+/// No automatic retry (LYCM-175): Riverpod 3 reports loading for as long as it
+/// keeps retrying, so an unreachable server never said so. Pull to refresh, or
+/// opening the screen again, is the retry.
 final membersProvider = FutureProvider<List<Member>>(
   (ref) => ref.watch(lyceumClientProvider).listMembers(),
+  retry: (_, _) => null,
 );
 
 /// A household row's second line — the only place the difference between a
@@ -53,6 +58,12 @@ class HouseholdScreen extends ConsumerStatefulWidget {
 class _HouseholdScreenState extends ConsumerState<HouseholdScreen> {
   bool _inviting = false;
   bool _minting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    askAgainIfFailed(ref, membersProvider);
+  }
 
   /// Reveal a freshly minted key, then act on how it was closed.
   ///

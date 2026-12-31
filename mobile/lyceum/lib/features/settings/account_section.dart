@@ -8,16 +8,21 @@ import '../../auth/auth_controller.dart';
 import '../../auth/relative_time.dart';
 import '../../auth/invite_flow.dart';
 import '../../offline/offline_providers.dart';
+import '../../widgets/ask_again.dart';
 import '../../theme/lyceum_colors.dart';
 import '../../theme/lyceum_theme.dart';
 import '../../widgets/lyc_sheet.dart';
 
 /// This device's signed-in siblings. Only meaningful when the server enforces
 /// auth — with enforcement off nobody holds a session at all.
+///
+/// No automatic retry (LYCM-175): Riverpod 3 reports loading for as long as it
+/// keeps retrying, so an unreachable server never said so. Opening the section
+/// again is the retry.
 final devicesProvider = FutureProvider<List<DeviceSession>>((ref) async {
   if (!ref.watch(enforcedProvider)) return const [];
   return ref.watch(lyceumClientProvider).listDevices();
-});
+}, retry: (_, _) => null);
 
 /// The account, as seen from Settings.
 ///
@@ -260,11 +265,22 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
 /// the entire reason this list exists — and, until LYCM-105, the only thing it
 /// could do. Adding a device now lives here too, because this is where people come
 /// looking for it.
-class DevicesSection extends ConsumerWidget {
+class DevicesSection extends ConsumerStatefulWidget {
   const DevicesSection({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DevicesSection> createState() => _DevicesSectionState();
+}
+
+class _DevicesSectionState extends ConsumerState<DevicesSection> {
+  @override
+  void initState() {
+    super.initState();
+    askAgainIfFailed(ref, devicesProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final lyc = context.lyc;
     final devices = ref.watch(devicesProvider);
 

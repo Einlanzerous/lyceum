@@ -7,6 +7,7 @@ import '../../api/models.dart';
 import '../../api/server_store.dart';
 import '../../offline/offline_providers.dart';
 import '../../offline/offline_store.dart';
+import '../review/review_controller.dart';
 
 /// Loads and refreshes the digital shelf. Rebuilds automatically when the
 /// server URL changes (via [lyceumClientProvider]). Books are added on the
@@ -36,8 +37,17 @@ class LibraryController extends AsyncNotifier<List<Book>> {
     return store == ref.read(offlineStoreProvider) ? store : null;
   }
 
-  Future<List<Book>> _fetch() =>
-      ref.read(offlineControllerProvider).fetchShelf();
+  Future<List<Book>> _fetch() async {
+    final books = await ref.read(offlineControllerProvider).fetchShelf();
+    // The server answers again. The review queue does not retry by itself, and
+    // its link stays hidden until it has loaded (LYCM-175).
+    if (ref.mounted &&
+        ref.exists(reviewControllerProvider) &&
+        ref.read(reviewControllerProvider).hasError) {
+      ref.invalidate(reviewControllerProvider);
+    }
+    return books;
+  }
 
   Future<void> refresh() async {
     // A failed refresh keeps a shelf that is kept on the device anyway.
